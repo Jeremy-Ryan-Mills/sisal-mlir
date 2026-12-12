@@ -1,0 +1,253 @@
+import pathlib
+import subprocess
+import sys
+import unittest
+
+COMPILER = str(pathlib.Path(sys.argv.pop(1)).resolve())
+
+
+def invoke(args, source=""):
+    return subprocess.run([COMPILER, *args], input=source, capture_output=True, text=True)
+
+
+ACCEPTED = [
+    (
+        "% a comment with λ\nTYPE V = array [integer]; type W = V;\n    FUNCTION F(A : "
+        "W; n : INTEGER RETURNS integer)\n      FOR i IN -1, N\n        x := a[I]; y :="
+        " for j in 1, i returns value of sum x * j end for;\n      RETURNS VALUE OF "
+        "SUM y + x END FOR\n    END FUNCTION"
+    ),
+    (
+        "function f(a: array [integer] returns integer)\n             let b := a; x :="
+        " b[1];\n             in (let x := 2 in x end let) + x end let\n           end "
+        "function"
+    ),
+    (
+        "function f(returns integer) -2147483648 + 2147483647 end function"
+        "\n           function g(returns real) 1. + 1e2 * -2.5e-1 end function"
+    ),
+    (
+        "function f(returns real) 1E2 + -1e-99 end function"
+    ),
+    (
+        "function f(returns integer) (2 + 3) * 4 - 5 - 6 end function"
+    ),
+]
+
+REJECTED = [
+    (
+        "function f(x: integer returns integer) let y := 1; Y := 2 in y end let end "
+        "function",
+        "duplicate definition of 'y'",
+    ),
+    (
+        "function f(x: integer returns integer) let y := x; x := 3 in y end let end "
+        "function",
+        "'x' used before its definition",
+    ),
+    (
+        "function f(x: integer returns integer) let x := x + 1 in x end let end "
+        "function",
+        "'x' used before its definition",
+    ),
+    (
+        "function f(x: integer returns integer) (let y := x in y end let) + y end "
+        "function",
+        "unknown value 'y'",
+    ),
+    (
+        "function f(x: integer returns integer) let in x end let end function",
+        "unexpected 'in'",
+    ),
+    (
+        "function f(returns real) 1e99 end function",
+        "finite f32 range",
+    ),
+    (
+        "% unicode comment π\nfunction DOT(returns real) 1.0 end function",
+        "-:2:10: error: unexpected 'DOT'",
+    ),
+    (
+        "function f(returns integer)\n @",
+        "-:2:2: error: invalid character",
+    ),
+    (
+        "function f(returns integer) 0\n",
+        "-:2:1: error: unexpected end of file",
+    ),
+    (
+        "type v = missing; function f(returns integer) 0 end function",
+        "unknown type 'missing'",
+    ),
+    (
+        "type v = integer; type V = real; function f(returns integer) 0 end function",
+        "duplicate definition of 'v'",
+    ),
+    (
+        "function f(returns integer) 0 end function function F(returns real) 1. end "
+        "function",
+        "duplicate function 'f'",
+    ),
+    (
+        "function f(x, X: real returns real) x end function",
+        "duplicate definition of 'x'",
+    ),
+    (
+        "function f(x: real returns real) y end function",
+        "unknown value 'y'",
+    ),
+    (
+        "function f(x: real returns real) x * 2 end function",
+        "* requires real, found integer",
+    ),
+    (
+        "function f(returns integer) 2.0 end function",
+        "function result requires integer, found real",
+    ),
+    (
+        "function f(a: array [integer] returns integer) a[0.5] end function",
+        "array index requires integer",
+    ),
+    (
+        "function f(a: integer returns integer) a[0] end function",
+        "'a' is not an array",
+    ),
+    (
+        "function f(a: array [integer] returns integer) a * 1 end function",
+        "requires scalar operands",
+    ),
+    (
+        "function f(returns integer) for i in 1, 2.0 returns value of sum i end for "
+        "end function",
+        "upper bound requires integer",
+    ),
+    (
+        "function f(returns integer) for i in 1, 2 i := 1 returns value of sum i end "
+        "for end function",
+        "duplicate definition of 'i'",
+    ),
+    (
+        "function f(a: array [real] returns real) for i in 1, 2 returns value of sum "
+        "a end for end function",
+        "sum requires a scalar term",
+    ),
+    (
+        "function f(returns integer) (for i in 1, 2 returns value of sum i end for) +"
+        " i end function",
+        "unknown value 'i'",
+    ),
+    (
+        "function f(a: array [real] returns real)\n              let b := for i in 1, "
+        "2 returns array of a end for in 0. end let\n            end function",
+        "array of requires a scalar element",
+    ),
+    (
+        "function f(returns array [integer]) for i in 1, 2 returns array of i end for"
+        " end function",
+        "this subset supports scalar function results",
+    ),
+    (
+        "function f(returns integer) for i in 1, 2 returns array of i end for end "
+        "function",
+        "function result requires integer, found array [integer]",
+    ),
+    (
+        "function f(returns integer) 2147483648 end function",
+        "outside the i32 range",
+    ),
+    (
+        "function f(returns integer) -2147483649 end function",
+        "outside the i32 range",
+    ),
+    (
+        "function f(returns integer) 9999999999999999999999 end function",
+        "outside the i32 range",
+    ),
+    (
+        "type v = array [array [real]]; function f(returns integer) 0 end function",
+        "rank-one arrays",
+    ),
+    (
+        "function aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(returns integer) 0 end function",
+        "identifiers up to 31",
+    ),
+    (
+        "function f(returns real) .5 end function",
+        "invalid character",
+    ),
+    (
+        "function f(returns real) 1e+ end function",
+        "unexpected 'e'",
+    ),
+    (
+        "function f(x: integer returns integer) -x end function",
+        "unexpected 'x'",
+    ),
+    (
+        "function f(returns integer) let x := 1 y := 2 in x end let end function",
+        "unexpected 'y'",
+    ),
+    (
+        "",
+        "unexpected end of file",
+    ),
+]
+
+
+class FrontendTests(unittest.TestCase):
+    def test_accepted_programs(self):
+        for source in ACCEPTED:
+            with self.subTest(source=source):
+                result = invoke(["--check", "-"], source)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_rejected_programs(self):
+        for source, message in REJECTED:
+            with self.subTest(source=source):
+                result = invoke(["--check", "-"], source)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(message, result.stderr)
+
+    def test_cli(self):
+        self.assertEqual(invoke(["--help"]).returncode, 0)
+        for args in [[], ["--check"], ["--unknown", "-"], ["--check", "-", "extra"]]:
+            self.assertNotEqual(invoke(args).returncode, 0)
+        missing = invoke(["--check", "examples/missing.sis"])
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("examples/missing.sis", missing.stderr)
+
+    def emit(self, path):
+        result = invoke(["--emit-mlir", path])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_dot_product(self):
+        result = invoke(["--check", "examples/dot_product.sis"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ir = self.emit("examples/dot_product.sis")
+        self.assertIn("func.func @sisal_dot_product(", ir)
+        self.assertEqual(ir.count("scf.for "), 1)
+        self.assertIn("memref.load", ir)
+        self.assertIn('loc("examples/dot_product.sis":5:14)', ir)
+        self.assertNotIn("memref.alloc", ir)
+
+    def test_squared_distance(self):
+        ir = self.emit("examples/squared_distance.sis")
+        self.assertEqual(ir.count("scf.for "), 2)
+        self.assertEqual(ir.count("memref.alloc("), 1)
+        self.assertEqual(ir.count("memref.dealloc "), 1)
+        self.assertEqual(ir.count("memref.store "), 1)
+
+    def test_invalid_module_emits_no_partial_ir(self):
+        result = invoke(["--emit-mlir", "-"],
+                        "function ok(returns integer) 1 end function\n"
+                        "function bad(returns real) unknown end function")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("unknown value 'unknown'", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

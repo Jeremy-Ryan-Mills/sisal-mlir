@@ -1,14 +1,17 @@
 # SISAL-MLIR
 
-SISAL-MLIR is an experimental Rust compiler for a numerical subset of SISAL 1.2. It emits MLIR for CPU execution. The [dot product](examples/dot_product.sis) compiles to a single loop that multiplies and sums array elements without allocating a temporary array. GPU code generation is a longer-term goal.
+SISAL-MLIR is an experimental C++ compiler for a numerical subset of SISAL 1.2. It emits MLIR for CPU execution. The [dot product](examples/dot_product.sis) compiles to a single loop that multiplies and sums array elements without allocating a temporary array. GPU code generation is a longer-term goal.
 
 ## Try it
 
-Use stable Rust and Cargo to type-check the example and print its MLIR.
+Build with a C++17 compiler, CMake and LLVM/MLIR **18.1.3**. Ubuntu 24.04 provides `llvm-18-dev`, `libmlir-18-dev` and `mlir-18-tools`.
 
 ```sh
-cargo run --locked -- --check examples/dot_product.sis
-cargo run --locked -- --emit-mlir examples/dot_product.sis
+export PATH="/usr/lib/llvm-18/bin:$PATH"
+cmake -S . -B build/compiler -DMLIR_DIR="$(llvm-config --prefix)/lib/cmake/mlir" -DCMAKE_BUILD_TYPE=Release
+cmake --build build/compiler --parallel 2
+build/compiler/sisalc --check examples/dot_product.sis
+build/compiler/sisalc --emit-mlir examples/dot_product.sis
 ```
 
 The compiler supports `integer` (i32), `real` (f32), type aliases, rank-one arrays with explicit lower bounds, and inclusive loops with `value of sum`. The CPU backend sums in source order. Out-of-bounds reads and integer overflow abort the native call.
@@ -17,13 +20,15 @@ The [squared-distance example](examples/squared_distance.sis) uses `let` and `re
 
 ## Development
 
+Python 3 runs the CLI tests through CTest. The compiler constructs MLIR in memory using its native C++ API.
+
 ```sh
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+clang-format-18 --dry-run --Werror src/*.cpp src/*.h tests/native/host.cpp
+ctest --test-dir build/compiler --output-on-failure
+tests/native/run.sh
 ```
 
-On x86-64 Linux, run `tests/native/run.sh` with LLVM/MLIR **18.1.3** tools `mlir-opt`, `mlir-translate`, and `llc` on `PATH` to compile and run the native kernels. For benchmarks, check the results and report compilation, data transfer, and warmed execution times separately.
+The native tests require x86-64 Linux and LLVM tools on `PATH`. They compile and execute the kernels and check runtime traps. For benchmarks, check the results and report compilation, data transfer, and warmed execution times separately.
 
 ## VS Code
 

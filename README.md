@@ -13,6 +13,7 @@ cmake --build build/compiler --parallel 2
 build/compiler/sisalc --check examples/dot_product.sis
 build/compiler/sisalc --emit-sisal examples/dot_product.sis
 build/compiler/sisalc --emit-mlir examples/dot_product.sis
+build/compiler/sisalc -O1 --emit-llvm examples/squared_distance.sis > build/squared-distance.ll
 ```
 
 The compiler supports `integer` (i32), `real` (f32), type aliases, rank-one arrays with explicit lower bounds, and inclusive loops with `value of sum`. The CPU backend sums in source order. Out-of-bounds reads and integer overflow abort the native call.
@@ -23,7 +24,7 @@ Use `sisalc -O1 --emit-mlir` to fuse eligible array producers into ordered real 
 
 ## Development
 
-Python 3 runs the CLI tests through CTest. The compiler and standalone `build/compiler/mlir/sisal-opt` share the dialect and lowering library.
+Python 3 runs the CLI tests through CTest. The compiler and standalone `build/compiler/mlir/sisal-opt` share the dialect and lowering library. `--emit-llvm` performs CPU conversion and LLVM IR verification in process.
 
 ```sh
 clang-format-18 --dry-run --Werror src/*.cpp src/*.h mlir/*.cpp mlir/*.h tests/native/host.cpp

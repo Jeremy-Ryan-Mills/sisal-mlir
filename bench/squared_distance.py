@@ -33,22 +33,19 @@ def run(command, **kwargs):
 
 
 def compile_kernel(compiler, mode, directory):
-    module = directory / f"{mode}.mlir"
-    lowered = directory / f"{mode}-llvm.mlir"
     llvm = directory / f"{mode}.ll"
     obj = directory / f"{mode}.o"
     library = directory / f"{mode}.so"
     started = time.perf_counter()
-    result = run([str(compiler), f"-{mode}", "--emit-mlir",
+    result = run([str(compiler), f"-{mode}", "--emit-llvm",
                   str(ROOT / "examples/squared_distance.sis")])
-    module.write_text(result.stdout)
-    run(["mlir-opt", str(module), "--convert-scf-to-cf", "--finalize-memref-to-llvm",
-         "--convert-arith-to-llvm", "--convert-func-to-llvm",
-         "--convert-cf-to-llvm", "--reconcile-unrealized-casts", "-o", str(lowered)])
-    run(["mlir-translate", "--mlir-to-llvmir", str(lowered), "-o", str(llvm)])
+    llvm.write_text(result.stdout)
     run(["llc", "-O3", "-filetype=obj", "-relocation-model=pic", str(llvm), "-o", str(obj)])
     run([os.environ.get("CXX", "c++"), "-shared", str(obj), "-o", str(library)])
     elapsed = time.perf_counter() - started
+    # Collect structural metrics outside the timed native compilation.
+    module = run([str(compiler), f"-{mode}", "--emit-mlir",
+                  str(ROOT / "examples/squared_distance.sis")]).stdout
     # Keep each library alive for the lifetime of its callable.
     loaded = ctypes.CDLL(str(library))
     function = loaded._mlir_ciface_sisal_squared_distance
@@ -59,8 +56,8 @@ def compile_kernel(compiler, mode, directory):
     function.restype = ctypes.c_float
     return loaded, function, {
         "compile_seconds": elapsed,
-        "loops": result.stdout.count("scf.for "),
-        "temporary_arrays": result.stdout.count("memref.alloc("),
+        "loops": module.count("scf.for "),
+        "temporary_arrays": module.count("memref.alloc("),
     }
 
 

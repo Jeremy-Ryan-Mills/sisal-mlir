@@ -60,3 +60,20 @@ function trapping_call_consumer(a: array [real]; n: integer returns real)
         x := checked_increment(i)
     returns value of sum b[i] end for end let
 end function
+
+function negate_integer(x: integer returns integer)
+    -x
+end function
+
+function negate_real(x: real returns real)
+    -x
+end function
+
+function negate_expression(x: integer returns integer)
+    -(x + 1) * 2
+end function
+
+function negated_copy_sum(a: array [real]; n: integer returns real)
+    let b := for i in 1, n returns array of -a[i] end for
+    in for i in 1, n returns value of sum -b[i] end for end let
+end function

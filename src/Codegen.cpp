@@ -136,6 +136,18 @@ private:
     return result;
   }
 
+  Value unary(Location loc, const ir::Unary &unary) {
+    Value operand = get(unary.operand);
+    if (unary.op == UnaryOperator::Not) {
+      Value one = builder.create<arith::ConstantIntOp>(loc, 1, 1);
+      return builder.create<arith::XOrIOp>(loc, operand, one);
+    }
+    if (operand.getType().isF32())
+      return builder.create<arith::NegFOp>(loc, operand);
+    Value zero = builder.create<arith::ConstantIntOp>(loc, 0, 32);
+    return arithmetic(loc, Operator::Subtract, zero, operand);
+  }
+
   Value comparison(Location loc, const ir::Compare &compare) {
     Value left = get(compare.left), right = get(compare.right);
     auto [integer, real] = predicates(compare.op);
@@ -200,6 +212,8 @@ private:
             loc, llvm::APFloat(*real), builder.getF32Type());
       else if (auto boolean = std::get_if<bool>(&inst.operation))
         result = builder.create<arith::ConstantIntOp>(loc, *boolean, 1);
+      else if (auto prefix = std::get_if<ir::Unary>(&inst.operation))
+        result = unary(loc, *prefix);
       else if (auto compare = std::get_if<ir::Compare>(&inst.operation))
         result = comparison(loc, *compare);
       else if (auto branch = std::get_if<std::unique_ptr<ir::Conditional>>(

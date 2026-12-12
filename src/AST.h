@@ -37,6 +37,11 @@ struct Binary {
   Operator op;
   ExprPtr right;
 };
+enum class UnaryOperator { Negate, Not };
+struct Unary {
+  UnaryOperator op;
+  ExprPtr operand;
+};
 enum class Comparison {
   Equal,
   NotEqual,
@@ -71,8 +76,8 @@ struct For {
 };
 struct Expr {
   size_t start;
-  std::variant<Number, bool, Name, Index, Call, Binary, Compare, Conditional,
-               Let, For>
+  std::variant<Number, bool, Name, Index, Call, Binary, Unary, Compare,
+               Conditional, Let, For>
       kind;
 };
 struct ParameterGroup {

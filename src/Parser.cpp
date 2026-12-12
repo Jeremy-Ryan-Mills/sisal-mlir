@@ -243,13 +243,36 @@ private:
     return left;
   }
   ExprPtr product() {
-    auto left = atom();
+    auto left = unary();
     while (take("*")) {
       size_t start = left->start;
       left = std::make_unique<Expr>(
-          Expr{start, Binary{std::move(left), Operator::Multiply, atom()}});
+          Expr{start, Binary{std::move(left), Operator::Multiply, unary()}});
     }
     return left;
+  }
+  ExprPtr unary() {
+    size_t start = token.start;
+    if (take("~"))
+      return std::make_unique<Expr>(
+          Expr{start, Unary{UnaryOperator::Not, unary()}});
+    if (take("-")) {
+      // Keep the signed literal intact so -2147483648 is representable even
+      // though its positive magnitude is outside i32.
+      if (token.kind == TokenKind::Integer || token.kind == TokenKind::Real)
+        return number(start, true);
+      return std::make_unique<Expr>(
+          Expr{start, Unary{UnaryOperator::Negate, unary()}});
+    }
+    return atom();
+  }
+  ExprPtr number(size_t start, bool negative) {
+    Number value{token.text,
+                 token.kind == TokenKind::Integer ? Scalar::Integer
+                                                  : Scalar::Real,
+                 negative};
+    advance();
+    return std::make_unique<Expr>(Expr{start, std::move(value)});
   }
   ExprPtr conditional(size_t start) {
     auto condition = expression();
@@ -338,15 +361,9 @@ private:
       }
       return std::make_unique<Expr>(Expr{start, std::move(variable)});
     }
-    bool negative = take("-");
     if (token.kind != TokenKind::Integer && token.kind != TokenKind::Real)
       unexpected("expression");
-    Number number{token.text,
-                  token.kind == TokenKind::Integer ? Scalar::Integer
-                                                   : Scalar::Real,
-                  negative};
-    advance();
-    return std::make_unique<Expr>(Expr{start, std::move(number)});
+    return number(start, false);
   }
 };
 } // namespace

@@ -31,7 +31,7 @@ for mode in -O0 -O1; do
         "$work/host"
         # Limit the trap subprocesses to 256 MiB so the full i32 range allocation fails deterministically.
         ulimit -v 262144
-        for case in below-origin past-end wide-offset sum-overflow product-overflow array-below array-above array-empty array-allocation fused-source-bounds fusion-trap-order call-bounds call-overflow conditional-overflow conditional-bounds factorial-overflow helper-bounds inlined-trap-order; do
+        for case in below-origin past-end wide-offset sum-overflow product-overflow array-below array-above array-empty array-allocation fused-source-bounds fusion-trap-order call-bounds call-overflow conditional-overflow conditional-bounds factorial-overflow helper-bounds inlined-trap-order negate-overflow; do
             status=0
             "$work/host" "$case" > "$work/trap.log" 2>&1 || status=$?
             # The LLVM lowering of cf.assert calls abort (SIGABRT = 6 on Linux).

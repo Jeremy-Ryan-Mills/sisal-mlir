@@ -26,6 +26,10 @@ struct Binary {
   Operator op;
   Value left, right;
 };
+struct Unary {
+  UnaryOperator op;
+  Value operand;
+};
 struct Compare {
   Comparison op;
   Value left, right;
@@ -42,7 +46,7 @@ struct Conditional;
 struct Instruction {
   Value result;
   size_t start;
-  std::variant<int32_t, float, bool, Binary, Compare, Load, Call,
+  std::variant<int32_t, float, bool, Binary, Unary, Compare, Load, Call,
                std::unique_ptr<Range>, std::unique_ptr<Conditional>>
       operation;
 };

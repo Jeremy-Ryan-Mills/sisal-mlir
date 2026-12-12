@@ -16,7 +16,7 @@ build/compiler/sisalc --emit-mlir examples/dot_product.sis
 build/compiler/sisalc -O1 --emit-obj examples/squared_distance.sis > build/squared-distance.o
 ```
 
-The compiler supports `integer` (i32), `real` (f32), `boolean`, type aliases, rank-one arrays with explicit lower bounds, and inclusive loops with `value of sum`. The CPU backend sums in source order. Out-of-bounds reads and integer overflow abort the native call. Scalar `if`/`elseif`/`else` expressions evaluate only the selected branch; [ReLU sum](examples/relu_sum.sis) demonstrates comparisons and conditional calls. Boolean literals and comparisons are supported; logical operators and boolean arrays are not yet implemented.
+The compiler supports `integer` (i32), `real` (f32), `boolean`, type aliases, rank-one arrays with explicit lower bounds, and inclusive loops with `value of sum`. The CPU backend sums in source order. Out-of-bounds reads and integer overflow abort the native call. Scalar `if`/`elseif`/`else` expressions evaluate only the selected branch; [ReLU sum](examples/relu_sum.sis) demonstrates comparisons and conditional calls. Unary negation, boolean literals, comparisons, and boolean `~` are supported; boolean arrays and `&`/`|` are not yet implemented.
 
 The [squared-distance example](examples/squared_distance.sis) uses `let` and `returns array of` to build a temporary array of differences, then sums their squares in a second loop. Nonempty arrays inherit the range’s lower bound. Functions return scalars and accept scalar or array arguments. Calls support recursion; declare later functions with `forward function` headers after type aliases, following [SISAL’s declaration rules](https://kestrel.nmt.edu/~raymond/software/sisal/tutorial/14.Funcs.progs.html).
 

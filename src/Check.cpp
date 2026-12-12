@@ -177,6 +177,19 @@ private:
                                        " to '" + call->function.text + "'"));
       type = signature.result;
       operation = ir::Call{call->function.text, std::move(arguments)};
+    } else if (auto unary = std::get_if<Unary>(&expr.kind)) {
+      auto operand = expression(*unary->operand, block);
+      if (unary->op == UnaryOperator::Not) {
+        if (operand.type != ir::Type{Scalar::Boolean})
+          throw Diagnostic(expr.start, "operator '~' requires boolean, found " +
+                                           operand.type.str());
+      } else if (operand.type.array || operand.type.scalar == Scalar::Boolean) {
+        throw Diagnostic(expr.start,
+                         "unary '-' requires a numeric scalar, found " +
+                             operand.type.str());
+      }
+      type = operand.type;
+      operation = ir::Unary{unary->op, operand};
     } else if (auto compare = std::get_if<Compare>(&expr.kind)) {
       auto left = expression(*compare->left, block);
       if (left.type.array)

@@ -19,17 +19,19 @@ build/compiler/mlir/sisal-opt --fuse-sisal-array-reduction tests/mlir/fusion.mli
 FileCheck tests/mlir/fusion.mlir --input-file="$work/fused.mlir"
 
 cat examples/dot_product.sis examples/squared_distance.sis tests/native/cases.sis > "$work/cases.sis"
+cat tests/native/conditionals.sis examples/relu_sum.sis > "$work/conditionals.sis"
 for mode in -O0 -O1; do
     build/compiler/sisalc "$mode" --emit-obj "$work/cases.sis" > "$work/cases.o"
     build/compiler/sisalc "$mode" --emit-obj tests/native/calls.sis > "$work/calls.o"
-    "${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror tests/native/host.cpp "$work/cases.o" "$work/calls.o" -o "$work/host"
+    build/compiler/sisalc "$mode" --emit-obj "$work/conditionals.sis" > "$work/conditionals.o"
+    "${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror tests/native/host.cpp "$work/cases.o" "$work/calls.o" "$work/conditionals.o" -o "$work/host"
     (
         # Metadata extraction must use bounded stack space even for large ranges.
         ulimit -s 1024
         "$work/host"
         # Limit the trap subprocesses to 256 MiB so the full i32 range allocation fails deterministically.
         ulimit -v 262144
-        for case in below-origin past-end wide-offset sum-overflow product-overflow array-below array-above array-empty array-allocation fused-source-bounds fusion-trap-order call-bounds call-overflow; do
+        for case in below-origin past-end wide-offset sum-overflow product-overflow array-below array-above array-empty array-allocation fused-source-bounds fusion-trap-order call-bounds call-overflow conditional-overflow conditional-bounds factorial-overflow; do
             status=0
             "$work/host" "$case" > "$work/trap.log" 2>&1 || status=$?
             # The LLVM lowering of cf.assert calls abort (SIGABRT = 6 on Linux).

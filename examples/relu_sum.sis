@@ -1,0 +1,7 @@
+function relu(x: real returns real)
+    if x > 0.0 then x else 0.0 end if
+end function
+
+function relu_sum(a: array [real]; lo, hi: integer returns real)
+    for i in lo, hi returns value of sum relu(a[i]) end for
+end function

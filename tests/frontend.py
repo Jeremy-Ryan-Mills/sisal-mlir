@@ -251,6 +251,42 @@ class FrontendTests(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
                 self.assertIn(message, result.stderr)
 
+    def test_conditionals(self):
+        for mode in ["--check", "--emit-sisal", "--emit-mlir", "--emit-llvm"]:
+            for source in ["tests/native/conditionals.sis", "examples/relu_sum.sis"]:
+                with self.subTest(mode=mode, source=source):
+                    result = invoke([mode, source])
+                    self.assertEqual(result.returncode, 0, result.stderr)
+        result = invoke(["--emit-sisal", "examples/relu_sum.sis"])
+        self.assertIn("scf.if", result.stdout)
+        self.assertIn('loc("examples/relu_sum.sis":2:5)', result.stdout)
+
+    def test_invalid_conditionals(self):
+        cases = [
+            ("if 1 then 2 else 3 end if", "if condition requires boolean, found integer"),
+            ("if true then 2 else 3.0 end if", "else branch requires integer, found real"),
+            ("if true then 2 elseif 0 then 3 else 4 end if", "if condition requires boolean"),
+            ("if true then 2 end if", "expected else"),
+            ("if true 2 else 3 end if", "expected then"),
+            ("if true then let x := 2 in x end let else x end if", "unknown value 'x'"),
+            ("if true then for i in 1, 2 returns array of i end for else 0 end if", "scalar conditional results"),
+            ("if 1 < 2.0 then 1 else 0 end if", "comparison requires integer, found real"),
+            ("if true < false then 1 else 0 end if", "ordered comparison requires numeric operands"),
+            ("if true + false then 1 else 0 end if", "requires numeric operands"),
+            ("if (for i in 1,2 returns array of i end for) = 1 then 1 else 0 end if", "comparison requires scalar operands"),
+            ("for i in 1, 2 returns value of sum true end for", "sum requires a numeric term"),
+            ("let a := for i in 1, 2 returns array of true end for in 0 end let", "numeric array elements"),
+        ]
+        for body, message in cases:
+            with self.subTest(body=body):
+                result = invoke(["--emit-llvm", "-"], f"function f(returns integer) {body} end function")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(message, result.stderr)
+        result = invoke(["--check", "-"], "function f(a: array [boolean] returns boolean) a[0] end function")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("numeric array elements", result.stderr)
+
     def test_cli(self):
         self.assertEqual(invoke(["--help"]).returncode, 0)
         version = invoke(["--version"])

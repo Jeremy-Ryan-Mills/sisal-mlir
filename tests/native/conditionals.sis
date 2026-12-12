@@ -1,0 +1,68 @@
+type Predicate = boolean;
+
+function choose(flag: Predicate; x, y: real returns real)
+    if flag then x else y end if
+end function
+
+function guarded_access(a: array [real]; lo, hi, k: integer returns real)
+    if k < lo then 0.0
+    elseif k > hi then 0.0
+    else a[k] end if
+end function
+
+function guarded_overflow(x: integer returns integer)
+    if x = 0 then 0 else 2147483647 + x end if
+end function
+
+function factorial(n: integer returns integer)
+    if n <= 1 then 1 else n * factorial(n - 1) end if
+end function
+
+function conditional_array(flag: boolean returns real)
+    if flag then
+        let a := for i in -2, 0 returns array of 1.5 end for
+        in a[-2] + a[0] end let
+    else
+        let a := for i in 1, 2 returns array of 2.0 end for
+        in a[1] * a[2] end let
+    end if
+end function
+
+function branch_scope(x: integer returns integer)
+    (if x > 0 then let x := 2 in x end let
+     else let x := 3 in x end let end if) + x
+end function
+
+function boolean_call(x: real returns real)
+    choose(if x = 0.0 then false else true end if, x, 1.0)
+end function
+
+function boolean_equal(a, b: boolean returns boolean)
+    a = b
+end function
+
+function boolean_different(a, b: boolean returns boolean)
+    a ~= b
+end function
+
+function compare_integer(a, b: integer returns integer)
+    (if a = b then 1 else 0 end if) +
+    (if a ~= b then 2 else 0 end if) +
+    (if a < b then 4 else 0 end if) +
+    (if a <= b then 8 else 0 end if) +
+    (if a > b then 16 else 0 end if) +
+    (if a >= b then 32 else 0 end if)
+end function
+
+function compare_real(a, b: real returns integer)
+    (if a = b then 1 else 0 end if) +
+    (if a ~= b then 2 else 0 end if) +
+    (if a < b then 4 else 0 end if) +
+    (if a <= b then 8 else 0 end if) +
+    (if a > b then 16 else 0 end if) +
+    (if a >= b then 32 else 0 end if)
+end function
+
+function comparison_precedence(returns boolean)
+    2 + 3 * 4 < 3 * (2 + 3)
+end function

@@ -18,6 +18,22 @@ struct Vector {
 };
 
 extern "C" {
+float _mlir_ciface_sisal_choose(bool, float, float);
+float _mlir_ciface_sisal_guarded_access(const Vector *, int32_t, int32_t,
+                                        int32_t, int32_t);
+int32_t _mlir_ciface_sisal_guarded_overflow(int32_t);
+int32_t _mlir_ciface_sisal_factorial(int32_t);
+float _mlir_ciface_sisal_conditional_array(bool);
+int32_t _mlir_ciface_sisal_branch_scope(int32_t);
+float _mlir_ciface_sisal_boolean_call(float);
+bool _mlir_ciface_sisal_boolean_equal(bool, bool);
+bool _mlir_ciface_sisal_boolean_different(bool, bool);
+int32_t _mlir_ciface_sisal_compare_integer(int32_t, int32_t);
+int32_t _mlir_ciface_sisal_compare_real(float, float);
+bool _mlir_ciface_sisal_comparison_precedence();
+float _mlir_ciface_sisal_relu(float);
+float _mlir_ciface_sisal_relu_sum(const Vector *, int32_t, int32_t, int32_t);
+
 int32_t _mlir_ciface_sisal_call_forward();
 int32_t _mlir_ciface_sisal_later(int32_t);
 float _mlir_ciface_sisal_scalar_calls();
@@ -59,6 +75,12 @@ template <typename T> static void equal(T actual, T expected) {
   }
 }
 
+template <typename T> static int32_t comparisonMask(T left, T right) {
+  return (left == right ? 1 : 0) + (left != right ? 2 : 0) +
+         (left < right ? 4 : 0) + (left <= right ? 8 : 0) +
+         (left > right ? 16 : 0) + (left >= right ? 32 : 0);
+}
+
 int main(int argc, char **argv) {
   constexpr int32_t min = std::numeric_limits<int32_t>::min();
   constexpr int32_t max = std::numeric_limits<int32_t>::max();
@@ -77,7 +99,15 @@ int main(int argc, char **argv) {
       _mlir_ciface_sisal_range_sum(max - 1, max);
     else if (test == "product-overflow")
       _mlir_ciface_sisal_arithmetic(0, min);
-    else if (test == "call-overflow")
+    else if (test == "conditional-overflow")
+      _mlir_ciface_sisal_guarded_overflow(1);
+    else if (test == "factorial-overflow")
+      _mlir_ciface_sisal_factorial(13);
+    else if (test == "conditional-bounds") {
+      std::vector<float> data{1.0};
+      Vector array(data);
+      _mlir_ciface_sisal_guarded_access(&array, 0, 0, 1, 1);
+    } else if (test == "call-overflow")
       _mlir_ciface_sisal_later(max);
     else if (test == "call-bounds") {
       std::vector<float> data{1.0};
@@ -149,6 +179,46 @@ int main(int argc, char **argv) {
   equal(_mlir_ciface_sisal_recursive(3), 15);
   equal(_mlir_ciface_sisal_mutual_a(0), 0);
   equal(_mlir_ciface_sisal_mutual_a(3), 15);
+
+  equal(_mlir_ciface_sisal_choose(true, 2.0F, 3.0F), 2.0F);
+  equal(_mlir_ciface_sisal_choose(false, 2.0F, 3.0F), 3.0F);
+  equal(_mlir_ciface_sisal_guarded_access(&a, -2, -2, 1, min), 0.0F);
+  equal(_mlir_ciface_sisal_guarded_access(&a, -2, -2, 1, max), 0.0F);
+  equal(_mlir_ciface_sisal_guarded_access(&a, -2, -2, 1, 0), 6.0F);
+  equal(_mlir_ciface_sisal_guarded_overflow(0), 0);
+  equal(_mlir_ciface_sisal_factorial(0), 1);
+  equal(_mlir_ciface_sisal_factorial(12), 479001600);
+  equal(_mlir_ciface_sisal_conditional_array(true), 3.0F);
+  equal(_mlir_ciface_sisal_conditional_array(false), 4.0F);
+  equal(_mlir_ciface_sisal_branch_scope(4), 6);
+  equal(_mlir_ciface_sisal_branch_scope(-4), -1);
+  equal(_mlir_ciface_sisal_boolean_call(2.0F), 2.0F);
+  equal(_mlir_ciface_sisal_boolean_call(0.0F), 1.0F);
+  equal(_mlir_ciface_sisal_comparison_precedence(), true);
+  for (bool left : {false, true})
+    for (bool right : {false, true}) {
+      equal(_mlir_ciface_sisal_boolean_equal(left, right), left == right);
+      equal(_mlir_ciface_sisal_boolean_different(left, right), left != right);
+    }
+  for (int32_t left : {min, -1, 0, 1, max})
+    for (int32_t right : {min, -1, 0, 1, max})
+      equal(_mlir_ciface_sisal_compare_integer(left, right),
+            comparisonMask(left, right));
+  float nan = std::numeric_limits<float>::quiet_NaN();
+  float infinity = std::numeric_limits<float>::infinity();
+  for (float left : {-infinity, -2.0F, -0.0F, 0.0F, 1.5F, infinity, nan})
+    for (float right : {-infinity, -2.0F, -0.0F, 0.0F, 1.5F, infinity, nan})
+      equal(_mlir_ciface_sisal_compare_real(left, right),
+            comparisonMask(left, right));
+  equal(_mlir_ciface_sisal_relu(-2.0F), 0.0F);
+  equal(_mlir_ciface_sisal_relu(2.0F), 2.0F);
+  equal(std::signbit(_mlir_ciface_sisal_relu(-0.0F)), false);
+  equal(_mlir_ciface_sisal_relu(nan), 0.0F);
+  equal(_mlir_ciface_sisal_relu(infinity), infinity);
+  std::vector<float> activations{-3.0F, 2.0F, -0.0F, 4.0F};
+  Vector activationArray(activations);
+  equal(_mlir_ciface_sisal_relu_sum(&activationArray, -2, -2, 1), 6.0F);
+  equal(_mlir_ciface_sisal_relu_sum(&activationArray, -2, max, min), 0.0F);
 
   std::mt19937 random(42);
   // Large ranges catch accidental per-iteration stack allocation in lowering.

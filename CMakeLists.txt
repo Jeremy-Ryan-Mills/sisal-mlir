@@ -16,6 +16,11 @@ target_link_libraries(sisalc PRIVATE SisalDialect MLIRArithDialect MLIRControlFl
                       MLIRFuncToLLVM MLIRControlFlowToLLVM MLIRReconcileUnrealizedCasts
                       MLIRBuiltinToLLVMIRTranslation MLIRLLVMToLLVMIRTranslation
                       MLIRTargetLLVMIRExport)
+if(LLVM_LINK_LLVM_DYLIB)
+  llvm_config(sisalc USE_SHARED nativecodegen)
+else()
+  llvm_config(sisalc nativecodegen)
+endif()
 target_compile_options(sisalc PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 include(CTest)

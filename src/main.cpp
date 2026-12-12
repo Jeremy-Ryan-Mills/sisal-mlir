@@ -11,6 +11,7 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/Verifier.h"
 #include "mlir/Pass/PassManager.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
 #include <algorithm>
@@ -18,12 +19,17 @@
 
 namespace {
 constexpr std::string_view usage =
-    "usage: sisalc [-O0|-O1] <--check|--emit-sisal|--emit-mlir|--emit-llvm> "
+    "usage: sisalc [-O0|-O1] "
+    "<--check|--emit-sisal|--emit-mlir|--emit-llvm|--emit-obj> "
     "<source.sis|->";
 
 int run(int argc, char **argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--help") {
     std::cout << usage << '\n';
+    return 0;
+  }
+  if (argc == 2 && std::string_view(argv[1]) == "--version") {
+    std::cout << "sisalc (LLVM " << LLVM_VERSION_STRING << ")\n";
     return 0;
   }
   int first = 1;
@@ -39,7 +45,7 @@ int run(int argc, char **argv) {
   }
   std::string_view mode(argv[first]);
   if (mode != "--check" && mode != "--emit-mlir" && mode != "--emit-sisal" &&
-      mode != "--emit-llvm") {
+      mode != "--emit-llvm" && mode != "--emit-obj") {
     std::cerr << usage << '\n';
     return 1;
   }
@@ -71,6 +77,8 @@ int run(int argc, char **argv) {
       if (mlir::failed(passes.run(*module)))
         return 1;
     }
+    if (mode == "--emit-obj")
+      return mlir::succeeded(sisal::emitObject(*module)) ? 0 : 1;
     if (mode == "--emit-llvm")
       return mlir::succeeded(sisal::emitLLVM(*module)) ? 0 : 1;
     module->print(llvm::outs(), mlir::OpPrintingFlags().enableDebugInfo());

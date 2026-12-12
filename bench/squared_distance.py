@@ -33,14 +33,15 @@ def run(command, **kwargs):
 
 
 def compile_kernel(compiler, mode, directory):
-    llvm = directory / f"{mode}.ll"
     obj = directory / f"{mode}.o"
     library = directory / f"{mode}.so"
     started = time.perf_counter()
-    result = run([str(compiler), f"-{mode}", "--emit-llvm",
-                  str(ROOT / "examples/squared_distance.sis")])
-    llvm.write_text(result.stdout)
-    run(["llc", "-O3", "-filetype=obj", "-relocation-model=pic", str(llvm), "-o", str(obj)])
+    with obj.open("wb") as output:
+        subprocess.run(
+            [str(compiler), f"-{mode}", "--emit-obj",
+             str(ROOT / "examples/squared_distance.sis")],
+            stdout=output, stderr=subprocess.PIPE, check=True, text=True,
+        )
     run([os.environ.get("CXX", "c++"), "-shared", str(obj), "-o", str(library)])
     elapsed = time.perf_counter() - started
     # Collect structural metrics outside the timed native compilation.
@@ -146,7 +147,7 @@ def main():
             "working_tree_dirty": bool(run(["git", "status", "--porcelain"], cwd=ROOT).stdout),
             "platform": platform.platform(),
             "machine": platform.machine(),
-            "llvm": run(["llc", "--version"]).stdout.splitlines()[0],
+            "compiler_version": run([str(compiler), "--version"]).stdout.strip(),
             "compiler": str(compiler),
             "compiler_sha256": hashlib.sha256(compiler.read_bytes()).hexdigest(),
             "cpu_model": next((line.partition(":")[2].strip()

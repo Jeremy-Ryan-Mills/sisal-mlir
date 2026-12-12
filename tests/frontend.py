@@ -212,6 +212,9 @@ class FrontendTests(unittest.TestCase):
 
     def test_cli(self):
         self.assertEqual(invoke(["--help"]).returncode, 0)
+        version = invoke(["--version"])
+        self.assertEqual(version.returncode, 0)
+        self.assertIn("LLVM 18.1.3", version.stdout)
         for args in [[], ["--check"], ["--unknown", "-"], ["--check", "-", "extra"], ["-O2", "--check", "-"], ["-O1"]]:
             self.assertNotEqual(invoke(args).returncode, 0)
         missing = invoke(["--check", "examples/missing.sis"])
@@ -312,8 +315,31 @@ class FrontendTests(unittest.TestCase):
                 self.assertNotIn(" = alloca ", result.stdout)
                 self.assertEqual("@malloc" in result.stdout, optimization == "-O0")
 
+    def test_object_emission_through_a_pipe(self):
+        for optimization in ["-O0", "-O1"]:
+            with self.subTest(optimization=optimization):
+                result = subprocess.run(
+                    [COMPILER, optimization, "--emit-obj", "examples/squared_distance.sis"],
+                    env={"PATH": ""}, capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertGreater(len(result.stdout), 0)
+                if sys.platform == "linux":
+                    self.assertTrue(result.stdout.startswith(b"\x7fELF"))
+
+    @unittest.skipUnless(pathlib.Path("/dev/full").exists(), "requires a failing output device")
+    def test_output_write_failure(self):
+        for mode in ["--emit-sisal", "--emit-mlir", "--emit-llvm", "--emit-obj"]:
+            with self.subTest(mode=mode), open("/dev/full", "wb") as output:
+                result = subprocess.run(
+                    [COMPILER, mode, "examples/squared_distance.sis"],
+                    stdout=output, stderr=subprocess.PIPE,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue(result.stderr)
+
     def test_invalid_module_emits_no_partial_ir(self):
-        for mode in ["--emit-sisal", "--emit-mlir", "--emit-llvm"]:
+        for mode in ["--emit-sisal", "--emit-mlir", "--emit-llvm", "--emit-obj"]:
             with self.subTest(mode=mode):
                 result = invoke([mode, "-"],
                                 "function ok(returns integer) 1 end function\n"

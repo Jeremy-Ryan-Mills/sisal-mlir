@@ -108,6 +108,27 @@ void lowerArrayOf(IRRewriter &rewriter, sisal::ArrayOfOp op) {
   rewriter.replaceOp(op, {array, origin});
 }
 
+void lowerLoad(IRRewriter &rewriter, sisal::LoadOp op) {
+  Location loc = op.getLoc();
+  Value index = rewriter.create<arith::ExtSIOp>(loc, rewriter.getI64Type(),
+                                                op.getIndex());
+  Value lower = rewriter.create<arith::ExtSIOp>(loc, rewriter.getI64Type(),
+                                                op.getOrigin());
+  Value offset = rewriter.create<arith::SubIOp>(loc, index, lower);
+  Value zero = rewriter.create<arith::ConstantIndexOp>(loc, 0);
+  Value size = rewriter.create<memref::DimOp>(loc, op.getArray(), zero);
+  Value length =
+      rewriter.create<arith::IndexCastUIOp>(loc, rewriter.getI64Type(), size);
+  // Unsigned comparison rejects negative offsets as well.
+  Value valid = rewriter.create<arith::CmpIOp>(loc, arith::CmpIPredicate::ult,
+                                               offset, length);
+  rewriter.create<cf::AssertOp>(loc, valid, "array index out of bounds");
+  Value pos =
+      rewriter.create<arith::IndexCastOp>(loc, rewriter.getIndexType(), offset);
+  rewriter.replaceOpWithNewOp<memref::LoadOp>(op, op.getArray(),
+                                              ValueRange{pos});
+}
+
 struct LowerToSCFPass : PassWrapper<LowerToSCFPass, OperationPass<ModuleOp>> {
   MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(LowerToSCFPass)
 
@@ -128,6 +149,9 @@ struct LowerToSCFPass : PassWrapper<LowerToSCFPass, OperationPass<ModuleOp>> {
       if (auto array = dyn_cast<sisal::ArrayOfOp>(op)) {
         rewriter.setInsertionPoint(op);
         lowerArrayOf(rewriter, array);
+      } else if (auto load = dyn_cast<sisal::LoadOp>(op)) {
+        rewriter.setInsertionPoint(op);
+        lowerLoad(rewriter, load);
       } else if (auto sum = dyn_cast<sisal::OrderedSumOp>(op)) {
         rewriter.setInsertionPoint(op);
         lowerSum(rewriter, sum);

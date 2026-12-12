@@ -19,6 +19,8 @@ jobs:
         run: git ls-files '*.cpp' '*.h' | xargs clang-format-18 --dry-run --Werror
       - name: Build and test compiler
         run: tests/native/run.sh
+      - name: Check benchmark runner
+        run: python3 bench/squared_distance.py --sizes 16 1024 --samples 1 > build/benchmark-smoke.json
 
   editor:
     runs-on: ubuntu-24.04

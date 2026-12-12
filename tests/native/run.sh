@@ -20,8 +20,7 @@ FileCheck tests/mlir/fusion.mlir --input-file="$work/fused.mlir"
 
 cat examples/dot_product.sis examples/squared_distance.sis tests/native/cases.sis > "$work/cases.sis"
 for mode in -O0 -O1; do
-    build/compiler/sisalc "$mode" --emit-llvm "$work/cases.sis" > "$work/cases.ll"
-    llc -filetype=obj -relocation-model=pic "$work/cases.ll" -o "$work/cases.o"
+    build/compiler/sisalc "$mode" --emit-obj "$work/cases.sis" > "$work/cases.o"
     "${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror tests/native/host.cpp "$work/cases.o" -o "$work/host"
     (
         # Metadata extraction must use bounded stack space even for large ranges.

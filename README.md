@@ -1,6 +1,6 @@
 # SISAL-MLIR
 
-An experimental compiler for the numerical core of SISAL 1.2. The first question is whether an ordinary SISAL expression can become one efficient native kernel. A dot product makes a good experiment. Its iterations can compute products independently, the return clause tells us how to combine them, and we can check whether the compiler ever allocates an array of products. The original tutorial uses this same pattern inside matrix multiplication. [SISAL tutorial introduction](https://kestrel.nmt.edu/~raymond/software/sisal/tutorial/01.Introduction.html)
+An experimental Rust compiler for a numerical subset of SISAL 1.2. Its first kernel, a dot product, lowers to one ordered CPU loop. Each iteration reads two elements and accumulates their product without allocating an intermediate array. The original tutorial uses this same pattern inside matrix multiplication. [SISAL tutorial introduction](https://kestrel.nmt.edu/~raymond/software/sisal/tutorial/01.Introduction.html)
 
 ## Using the front end
 
@@ -17,6 +17,10 @@ Run `cargo run --locked -- --emit-mlir examples/dot_product.sis` to emit a modul
 One acceptance case uses A indexed from 0 with values [99, 2, 3, 99] and B indexed from 1 with values [4, 5, 99]. For the range 1 through 2, the result must be 2 × 4 + 3 × 5 = **23**. This catches both an incorrect common array origin and a compiler that consumes the entire buffer. An empty numeric sum returns zero. For a nonempty sum, the CPU baseline folds from the left in source order. Range endpoints widen to i64 before conversion to a half-open interval, so a range ending at the largest i32 remains valid. [SISAL 1.2 language reference, §7.4](https://kestrel.nmt.edu/~raymond/software/sisal/SisalManual.pdf#page=59)
 
 Out-of-bounds array reads and i32 arithmetic overflow abort the native call. This is a subset restriction for the CPU baseline. Full SISAL supports typed error values. The host must provide valid descriptors for live contiguous buffers throughout the call.
+
+### Running the native acceptance tests
+
+On x86-64 Linux, put the LLVM/MLIR 18.1.3 tools `mlir-opt`, `mlir-translate`, and `llc` on `PATH` and run `tests/native/run.sh`. The runner compiles the SISAL example to a native object, links it to a Rust host, and checks results and expected runtime traps. On Ubuntu 24.04 the tools are in the `mlir-18-tools` and `llvm-18` packages under `/usr/lib/llvm-18/bin`. Cargo's front-end tests run independently of these tools.
 
 ## Compiler architecture and roadmap
 

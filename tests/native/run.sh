@@ -20,11 +20,19 @@ FileCheck tests/mlir/fusion.mlir --input-file="$work/fused.mlir"
 
 cat examples/dot_product.sis examples/squared_distance.sis examples/squared_distance_helpers.sis tests/native/cases.sis > "$work/cases.sis"
 cat tests/native/conditionals.sis examples/relu_sum.sis > "$work/conditionals.sis"
+build/compiler/sisalc --emit-header "$work/cases.sis" > "$work/cases.h"
+build/compiler/sisalc --emit-header tests/native/calls.sis > "$work/calls.h"
+build/compiler/sisalc --emit-header "$work/conditionals.sis" > "$work/conditionals.h"
+build/compiler/sisalc --emit-header examples/squared_distance.sis > "$work/squared-distance.h"
 for mode in -O0 -O1; do
     build/compiler/sisalc "$mode" --emit-obj "$work/cases.sis" > "$work/cases.o"
     build/compiler/sisalc "$mode" --emit-obj tests/native/calls.sis > "$work/calls.o"
     build/compiler/sisalc "$mode" --emit-obj "$work/conditionals.sis" > "$work/conditionals.o"
-    "${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror tests/native/host.cpp "$work/cases.o" "$work/calls.o" "$work/conditionals.o" -o "$work/host"
+    "${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror -I "$work" tests/native/host.cpp "$work/cases.o" "$work/calls.o" "$work/conditionals.o" -o "$work/host"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Wpedantic -Werror -I "$work" tests/native/c_api.c "$work/cases.o" "$work/calls.o" "$work/conditionals.o" -o "$work/c-host"
+    "$work/c-host"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Wpedantic -Werror -I "$work" examples/squared_distance.c "$work/cases.o" -o "$work/example"
+    test "$("$work/example")" = "Squared distance: 25.0"
     (
         # Metadata extraction must use bounded stack space even for large ranges.
         ulimit -s 1024

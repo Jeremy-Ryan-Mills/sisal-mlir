@@ -308,6 +308,24 @@ class FrontendTests(unittest.TestCase):
         self.assertEqual(result.stdout.count("scf.for "), 1)
         self.assertNotIn("memref.alloc", result.stdout)
 
+    def test_c_header(self):
+        source = ("function mixed(a:array [real];n:integer;b:array [integer];flag:boolean returns boolean) flag end function "
+                  "function empty(returns real) 0.0 end function")
+        expected = ("bool _mlir_ciface_sisal_mixed(const sisal_array_f32 *arg0, int32_t arg0_origin, "
+                    "int32_t arg1, const sisal_array_i32 *arg2, int32_t arg2_origin, bool arg3);")
+        for optimization in ["-O0", "-O1"]:
+            with self.subTest(optimization=optimization):
+                result = subprocess.run([COMPILER, optimization, "--emit-header", "-"],
+                                        input=source, env={"PATH": ""}, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(expected, result.stdout)
+                self.assertIn("float _mlir_ciface_sisal_empty(void);", result.stdout)
+        result = invoke(["--emit-header", "-"],
+                        "forward function f(x:integer returns integer) "
+                        "function f(y:integer returns integer) y end function")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("_mlir_ciface_sisal_f("), 1)
+
     def test_cli(self):
         self.assertEqual(invoke(["--help"]).returncode, 0)
         version = invoke(["--version"])
@@ -450,7 +468,7 @@ class FrontendTests(unittest.TestCase):
 
     @unittest.skipUnless(pathlib.Path("/dev/full").exists(), "requires a failing output device")
     def test_output_write_failure(self):
-        for mode in ["--emit-sisal", "--emit-mlir", "--emit-llvm", "--emit-obj"]:
+        for mode in ["--emit-header", "--emit-sisal", "--emit-mlir", "--emit-llvm", "--emit-obj"]:
             with self.subTest(mode=mode), open("/dev/full", "wb") as output:
                 result = subprocess.run(
                     [COMPILER, mode, "examples/squared_distance.sis"],
@@ -459,8 +477,8 @@ class FrontendTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertTrue(result.stderr)
 
-    def test_invalid_module_emits_no_partial_ir(self):
-        for mode in ["--emit-sisal", "--emit-mlir", "--emit-llvm", "--emit-obj"]:
+    def test_invalid_program_emits_no_partial_output(self):
+        for mode in ["--emit-header", "--emit-sisal", "--emit-mlir", "--emit-llvm", "--emit-obj"]:
             with self.subTest(mode=mode):
                 result = invoke([mode, "-"],
                                 "function ok(returns integer) 1 end function\n"

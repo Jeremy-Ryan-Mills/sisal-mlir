@@ -8,75 +8,17 @@
 #include <string_view>
 #include <vector>
 
-struct Vector {
-  const float *allocated;
-  const float *aligned;
-  int64_t offset, length, stride;
-  explicit Vector(const std::vector<float> &data)
-      : allocated(data.data()), aligned(data.data()), offset(0),
-        length(static_cast<int64_t>(data.size())), stride(1) {}
-};
+#include "calls.h"
+#include "cases.h"
+#include "conditionals.h"
 
-extern "C" {
-int32_t _mlir_ciface_sisal_negate_integer(int32_t);
-float _mlir_ciface_sisal_negate_real(float);
-int32_t _mlir_ciface_sisal_negate_expression(int32_t);
-float _mlir_ciface_sisal_negated_copy_sum(const Vector *, int32_t, int32_t);
-bool _mlir_ciface_sisal_negate_boolean(bool);
-bool _mlir_ciface_sisal_not_comparison(int32_t);
-bool _mlir_ciface_sisal_unary_precedence(int32_t);
-
-float _mlir_ciface_sisal_choose(bool, float, float);
-float _mlir_ciface_sisal_guarded_access(const Vector *, int32_t, int32_t,
-                                        int32_t, int32_t);
-int32_t _mlir_ciface_sisal_guarded_overflow(int32_t);
-int32_t _mlir_ciface_sisal_factorial(int32_t);
-float _mlir_ciface_sisal_conditional_array(bool);
-int32_t _mlir_ciface_sisal_branch_scope(int32_t);
-float _mlir_ciface_sisal_boolean_call(float);
-bool _mlir_ciface_sisal_boolean_equal(bool, bool);
-bool _mlir_ciface_sisal_boolean_different(bool, bool);
-int32_t _mlir_ciface_sisal_compare_integer(int32_t, int32_t);
-int32_t _mlir_ciface_sisal_compare_real(float, float);
-bool _mlir_ciface_sisal_comparison_precedence();
-float _mlir_ciface_sisal_helper_distance(const Vector *, int32_t,
-                                         const Vector *, int32_t, int32_t,
-                                         int32_t);
-float _mlir_ciface_sisal_relu(float);
-float _mlir_ciface_sisal_relu_sum(const Vector *, int32_t, int32_t, int32_t);
-
-int32_t _mlir_ciface_sisal_call_forward();
-int32_t _mlir_ciface_sisal_later(int32_t);
-float _mlir_ciface_sisal_scalar_calls();
-float _mlir_ciface_sisal_call_borrowed(const Vector *, int32_t, int32_t,
-                                       int32_t);
-float _mlir_ciface_sisal_call_temporary(int32_t, int32_t);
-float _mlir_ciface_sisal_call_loop(int32_t);
-float _mlir_ciface_sisal_call_direct_array();
-int32_t _mlir_ciface_sisal_recursive(int32_t);
-int32_t _mlir_ciface_sisal_mutual_a(int32_t);
-
-float _mlir_ciface_sisal_dot_product(const Vector *, int32_t, const Vector *,
-                                     int32_t, int32_t);
-int32_t _mlir_ciface_sisal_range_sum(int32_t, int32_t);
-int32_t _mlir_ciface_sisal_nested(int32_t);
-int32_t _mlir_ciface_sisal_arithmetic(int32_t, int32_t);
-float _mlir_ciface_sisal_constant();
-int32_t _mlir_ciface_sisal_scoped(int32_t);
-float _mlir_ciface_sisal_squared_distance(const Vector *, int32_t,
-                                          const Vector *, int32_t, int32_t,
-                                          int32_t);
-int32_t _mlir_ciface_sisal_range_element(int32_t, int32_t, int32_t);
-int32_t _mlir_ciface_sisal_sum_rows();
-float _mlir_ciface_sisal_copied_sum(const Vector *, int32_t, int32_t);
-float _mlir_ciface_sisal_trapping_call_consumer(const Vector *, int32_t,
-                                                int32_t);
-float _mlir_ciface_sisal_trapping_consumer(const Vector *, int32_t, int32_t);
+static sisal_array_f32 arrayView(const std::vector<float> &data) {
+  return {data.data(), data.data(), 0, static_cast<int64_t>(data.size()), 1};
 }
 
 static float dot(const std::vector<float> &a, int32_t aLo,
                  const std::vector<float> &b, int32_t bLo, int32_t n) {
-  Vector left(a), right(b);
+  auto left = arrayView(a), right = arrayView(b);
   return _mlir_ciface_sisal_dot_product(&left, aLo, &right, bLo, n);
 }
 
@@ -116,7 +58,7 @@ int main(int argc, char **argv) {
       _mlir_ciface_sisal_arithmetic(0, min);
     else if (test == "helper-bounds") {
       std::vector<float> data{1.0};
-      Vector array(data);
+      auto array = arrayView(data);
       _mlir_ciface_sisal_helper_distance(&array, -2, &array, -2, -2, -1);
     } else if (test == "conditional-overflow")
       _mlir_ciface_sisal_guarded_overflow(1);
@@ -124,13 +66,13 @@ int main(int argc, char **argv) {
       _mlir_ciface_sisal_factorial(13);
     else if (test == "conditional-bounds") {
       std::vector<float> data{1.0};
-      Vector array(data);
+      auto array = arrayView(data);
       _mlir_ciface_sisal_guarded_access(&array, 0, 0, 1, 1);
     } else if (test == "call-overflow")
       _mlir_ciface_sisal_later(max);
     else if (test == "call-bounds") {
       std::vector<float> data{1.0};
-      Vector array(data);
+      auto array = arrayView(data);
       _mlir_ciface_sisal_call_borrowed(&array, -2, -2, -1);
     } else if (test == "array-below")
       _mlir_ciface_sisal_range_element(-2, 0, -3);
@@ -143,7 +85,7 @@ int main(int argc, char **argv) {
     else if (test == "fused-source-bounds" || test == "fusion-trap-order" ||
              test == "inlined-trap-order") {
       std::vector<float> data{1.0, 2.0};
-      Vector array(data);
+      auto array = arrayView(data);
       if (test == "fused-source-bounds")
         _mlir_ciface_sisal_copied_sum(&array, 1, 3);
       else if (test == "inlined-trap-order")
@@ -164,7 +106,7 @@ int main(int argc, char **argv) {
   equal(std::signbit(negativeZero), true);
   equal(dot({1e20F, -1e20F, 1.0}, 1, {1.0, 1.0, 1.0}, 1, 3), 1.0F);
   std::vector<float> aData{99.0, 2.0, 6.0, 99.0}, bData{4.0, 3.0, 99.0};
-  Vector a(aData), b(bData);
+  auto a = arrayView(aData), b = arrayView(bData);
   equal(_mlir_ciface_sisal_squared_distance(&a, -2, &b, -1, -1, 0), 13.0F);
   equal(_mlir_ciface_sisal_squared_distance(&a, -2, &b, -1, 0, 0), 9.0F);
   equal(_mlir_ciface_sisal_squared_distance(&a, -2, &b, -1, max, min), 0.0F);
@@ -182,10 +124,10 @@ int main(int argc, char **argv) {
   equal(_mlir_ciface_sisal_range_element(max, max, max), max);
   equal(_mlir_ciface_sisal_sum_rows(), 3);
   std::vector<float> zeros{-0.0};
-  Vector zeroArray(zeros);
+  auto zeroArray = arrayView(zeros);
   equal(std::signbit(_mlir_ciface_sisal_copied_sum(&zeroArray, 1, 1)), true);
   std::vector<float> cancellation{1e20F, -1e20F, 1.0F};
-  Vector cancellationArray(cancellation);
+  auto cancellationArray = arrayView(cancellation);
   equal(_mlir_ciface_sisal_copied_sum(&cancellationArray, 1, 3), 1.0F);
   equal(_mlir_ciface_sisal_copied_sum(&zeroArray, 1, 0), 0.0F);
 
@@ -240,7 +182,7 @@ int main(int argc, char **argv) {
   equal(_mlir_ciface_sisal_relu(nan), 0.0F);
   equal(_mlir_ciface_sisal_relu(infinity), infinity);
   std::vector<float> activations{-3.0F, 2.0F, -0.0F, 4.0F};
-  Vector activationArray(activations);
+  auto activationArray = arrayView(activations);
   equal(_mlir_ciface_sisal_relu_sum(&activationArray, -2, -2, 1), 6.0F);
   equal(_mlir_ciface_sisal_relu_sum(&activationArray, -2, max, min), 0.0F);
 
@@ -277,7 +219,7 @@ int main(int argc, char **argv) {
       float term = difference * difference;
       expected = i == 0 ? term : expected + term;
     }
-    Vector lhs(left), rhs(right);
+    auto lhs = arrayView(left), rhs = arrayView(right);
     equal(
         _mlir_ciface_sisal_squared_distance(&lhs, -3, &rhs, -3, -3, length - 4),
         expected);

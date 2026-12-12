@@ -77,3 +77,7 @@ function negated_copy_sum(a: array [real]; n: integer returns real)
     let b := for i in 1, n returns array of -a[i] end for
     in for i in 1, n returns value of sum -b[i] end for end let
 end function
+
+function integer_element(a: array [integer]; k: integer returns integer)
+    a[k]
+end function

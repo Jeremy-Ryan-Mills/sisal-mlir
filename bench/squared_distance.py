@@ -42,8 +42,8 @@ def compile_kernel(compiler, mode, directory):
     result = run([str(compiler), f"-{mode}", "--emit-mlir",
                   str(ROOT / "examples/squared_distance.sis")])
     module.write_text(result.stdout)
-    run(["mlir-opt", str(module), "--convert-scf-to-cf", "--convert-arith-to-llvm",
-         "--finalize-memref-to-llvm", "--convert-func-to-llvm",
+    run(["mlir-opt", str(module), "--convert-scf-to-cf", "--finalize-memref-to-llvm",
+         "--convert-arith-to-llvm", "--convert-func-to-llvm",
          "--convert-cf-to-llvm", "--reconcile-unrealized-casts", "-o", str(lowered)])
     run(["mlir-translate", "--mlir-to-llvmir", str(lowered), "-o", str(llvm)])
     run(["llc", "-O3", "-filetype=obj", "-relocation-model=pic", str(llvm), "-o", str(obj)])

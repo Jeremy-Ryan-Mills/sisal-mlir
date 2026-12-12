@@ -1,0 +1,57 @@
+type Numbers = array [real];
+
+forward function later(x: integer returns integer)
+forward function mutual_b(n: integer returns integer)
+
+function call_forward(returns integer)
+    later(3)
+end function
+
+function later(y: integer returns integer)
+    y * 2
+end function
+
+function multiply(x, y: real returns real)
+    x * y
+end function
+
+function scalar_calls(returns real)
+    multiply(2.0, multiply(3.0, 4.0))
+end function
+
+function sum_vector(a: Numbers; lo, hi: integer returns real)
+    for i in lo, hi returns value of sum a[i] end for
+end function
+
+function call_borrowed(a: Numbers; lo, hi: integer returns real)
+    sum_vector(a, lo, hi) + a[lo]
+end function
+
+function call_temporary(lo, hi: integer returns real)
+    let a := for i in lo, hi returns array of 1.25 end for;
+        alias := a;
+        total := sum_vector(alias, lo, hi)
+    in total + sum_vector(a, lo, hi) end let
+end function
+
+function call_loop(n: integer returns real)
+    for i in 1, n
+        a := for j in -2, 0 returns array of multiply(1.5, 2.0) end for
+    returns value of sum sum_vector(a, -2, 0) end for
+end function
+
+function call_direct_array(returns real)
+    sum_vector(for i in -1, 1 returns array of 2.0 end for, -1, 1)
+end function
+
+function recursive(n: integer returns integer)
+    for i in 1, n returns value of sum recursive(n - 1) + 1 end for
+end function
+
+function mutual_a(n: integer returns integer)
+    for i in 1, n returns value of sum mutual_b(n - 1) + 1 end for
+end function
+
+function mutual_b(n: integer returns integer)
+    for i in 1, n returns value of sum mutual_a(n - 1) + 1 end for
+end function

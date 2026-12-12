@@ -3,7 +3,6 @@
 #include "llvm/ADT/APFloat.h"
 #include "llvm/Support/Error.h"
 #include <charconv>
-#include <limits>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -34,32 +33,56 @@ ir::Type resolve(const TypeSpec &spec, const Names<ir::Type> &aliases) {
   return {element.scalar, true};
 }
 
+struct Signature {
+  std::vector<ir::Type> parameters;
+  ir::Type result;
+};
+
+Signature resolveSignature(const FunctionHeader &header,
+                           const Names<ir::Type> &aliases) {
+  std::vector<ir::Type> parameters;
+  Names<ir::Type> names;
+  for (const auto &group : header.parameters) {
+    auto type = resolve(group.type, aliases);
+    for (const auto &name : group.names) {
+      declare(names, name, type);
+      parameters.push_back(type);
+    }
+  }
+  auto result = resolve(header.result, aliases);
+  if (result.array)
+    throw Diagnostic(header.name.start,
+                     "this subset supports scalar function results");
+  return {std::move(parameters), result};
+}
+
 class Checker {
 public:
-  ir::Function function(const Function &fn, const Names<ir::Type> &aliases) {
+  explicit Checker(const Names<Signature> &functions) : functions(functions) {}
+
+  ir::Function function(const Function &fn) {
+    const auto &header = fn.header;
+    const auto &signature = functions.at(header.name.text);
     scopes.emplace_back();
     std::vector<ir::Value> parameters;
-    for (const auto &group : fn.parameters) {
-      auto type = resolve(group.type, aliases);
+    for (const auto &group : header.parameters) {
       for (const auto &name : group.names) {
-        auto param = value(type);
-        declare(scopes.back(), name, std::optional<ir::Value>{param});
+        auto param = value(signature.parameters.at(parameters.size()));
+        scopes.back().emplace(name.text, param);
         parameters.push_back(param);
       }
     }
-    auto type = resolve(fn.result, aliases);
-    if (type.array)
-      throw Diagnostic(fn.name.start,
-                       "this subset supports scalar function results");
     std::vector<ir::Instruction> instructions;
-    auto result = expect(*fn.body, instructions, type, "function result");
-    return {fn.name.text,
-            fn.name.start,
+    auto result =
+        expect(*fn.body, instructions, signature.result, "function result");
+    return {header.name.text,
+            header.name.start,
             std::move(parameters),
             {std::move(instructions), result}};
   }
 
 private:
+  const Names<Signature> &functions;
   size_t nextId = 0;
   std::vector<Names<std::optional<ir::Value>>> scopes;
   ir::Value value(ir::Type type) { return {nextId++, type}; }
@@ -127,6 +150,28 @@ private:
       auto offset = expect(*index->index, block, integer, "array index");
       type = {array.type.scalar};
       operation = ir::Load{array, offset};
+    } else if (auto call = std::get_if<Call>(&expr.kind)) {
+      auto found = functions.find(call->function.text);
+      if (found == functions.end())
+        throw Diagnostic(
+            call->function.start,
+            "unknown function '" + call->function.text +
+                "'; define it before use or add a forward declaration");
+      const auto &signature = found->second;
+      if (call->arguments.size() != signature.parameters.size())
+        throw Diagnostic(call->function.start,
+                         "function '" + call->function.text + "' expects " +
+                             std::to_string(signature.parameters.size()) +
+                             " arguments, found " +
+                             std::to_string(call->arguments.size()));
+      std::vector<ir::Value> arguments;
+      for (size_t i = 0; i < call->arguments.size(); ++i)
+        arguments.push_back(expect(*call->arguments[i], block,
+                                   signature.parameters[i],
+                                   "argument " + std::to_string(i + 1) +
+                                       " to '" + call->function.text + "'"));
+      type = signature.result;
+      operation = ir::Call{call->function.text, std::move(arguments)};
     } else if (auto binary = std::get_if<Binary>(&expr.kind)) {
       auto left = expression(*binary->left, block);
       std::string op = binary->op == Operator::Add        ? "+"
@@ -186,14 +231,33 @@ std::vector<ir::Function> check(const Program &program) {
   Names<ir::Type> aliases;
   for (const auto &[name, spec] : program.aliases)
     declare(aliases, name, resolve(spec, aliases));
-  std::unordered_set<std::string> names;
+  Names<Signature> signatures;
+  for (const auto &header : program.forwards) {
+    auto signature = resolveSignature(header, aliases);
+    if (!signatures.emplace(header.name.text, std::move(signature)).second)
+      throw Diagnostic(header.name.start, "duplicate forward declaration of '" +
+                                              header.name.text + "'");
+  }
+  std::unordered_set<std::string> definitions;
   std::vector<ir::Function> functions;
   for (const auto &fn : program.functions) {
-    if (!names.insert(fn.name.text).second)
-      throw Diagnostic(fn.name.start,
-                       "duplicate function '" + fn.name.text + "'");
-    functions.push_back(Checker().function(fn, aliases));
+    const auto &name = fn.header.name;
+    if (!definitions.insert(name.text).second)
+      throw Diagnostic(name.start, "duplicate function '" + name.text + "'");
+    auto signature = resolveSignature(fn.header, aliases);
+    auto [entry, inserted] = signatures.emplace(name.text, signature);
+    if (!inserted && (entry->second.parameters != signature.parameters ||
+                      entry->second.result != signature.result))
+      throw Diagnostic(name.start,
+                       "definition of '" + name.text +
+                           "' does not match its forward declaration");
+    functions.push_back(Checker(signatures).function(fn));
   }
+  for (const auto &header : program.forwards)
+    if (!definitions.count(header.name.text))
+      throw Diagnostic(header.name.start, "forward function '" +
+                                              header.name.text +
+                                              "' has no definition");
   return functions;
 }
 } // namespace sisal

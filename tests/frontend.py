@@ -210,6 +210,47 @@ class FrontendTests(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
                 self.assertIn(message, result.stderr)
 
+    def test_calls(self):
+        for mode in ["--check", "--emit-sisal", "--emit-mlir", "--emit-llvm"]:
+            with self.subTest(mode=mode):
+                result = invoke([mode, "tests/native/calls.sis"])
+                self.assertEqual(result.returncode, 0, result.stderr)
+        result = invoke(["--emit-sisal", "-"],
+                        "function f(x,y:integer returns integer) x+y end function\n"
+                        "function g(returns integer) F(1, f(2,3)) end function")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("call @sisal_f"), 2)
+        self.assertIn('loc("-":2:29)', result.stdout)
+
+    def test_invalid_calls(self):
+        integer = "function f(x: integer returns integer) x end function "
+        array = "function f(x: array [real] returns real) x[0] end function "
+        cases = [
+            ("function g(returns integer)\n missing(1) end function",
+             "-:2:2: error: unknown function 'missing'"),
+            (integer + "function g(returns integer) f() end function", "expects 1 arguments, found 0"),
+            (integer + "function g(returns integer) f(1,2) end function", "expects 1 arguments, found 2"),
+            (integer + "function g(returns integer) f(1.0) end function", "argument 1 to 'f' requires integer, found real"),
+            (integer + "function g(returns real) f(1) end function", "function result requires real, found integer"),
+            (integer + "function g(returns integer) f(1,) end function", "unexpected ')'"),
+            (array + "function g(returns real) f(1.0) end function", "requires array [real], found real"),
+            (array + "function g(a: array [integer] returns real) f(a) end function", "requires array [real], found array [integer]"),
+            ("function g(returns integer) f(1) end function " + integer, "unknown function 'f'"),
+            ("forward function f(x: real returns integer) " + integer, "does not match its forward declaration"),
+            ("forward function f(x: integer returns real) " + integer, "does not match its forward declaration"),
+            ("forward function f(returns integer) " + integer, "does not match its forward declaration"),
+            ("forward function f(x: integer returns integer) forward function F(y: integer returns integer) " + integer,
+             "duplicate forward declaration of 'f'"),
+            ("forward function missing(returns integer) " + integer, "forward function 'missing' has no definition"),
+            ("forward function f(x,X: integer returns integer) " + integer, "duplicate definition of 'x'"),
+        ]
+        for source, message in cases:
+            with self.subTest(source=source):
+                result = invoke(["--emit-llvm", "-"], source)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(message, result.stderr)
+
     def test_cli(self):
         self.assertEqual(invoke(["--help"]).returncode, 0)
         version = invoke(["--version"])

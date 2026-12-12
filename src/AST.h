@@ -28,6 +28,10 @@ struct Index {
   Name array;
   ExprPtr index;
 };
+struct Call {
+  Name function;
+  std::vector<ExprPtr> arguments;
+};
 struct Binary {
   ExprPtr left;
   Operator op;
@@ -51,20 +55,24 @@ struct For {
 };
 struct Expr {
   size_t start;
-  std::variant<Number, Name, Index, Binary, Let, For> kind;
+  std::variant<Number, Name, Index, Call, Binary, Let, For> kind;
 };
 struct ParameterGroup {
   std::vector<Name> names;
   TypeSpec type;
 };
-struct Function {
+struct FunctionHeader {
   Name name;
   std::vector<ParameterGroup> parameters;
   TypeSpec result;
+};
+struct Function {
+  FunctionHeader header;
   ExprPtr body;
 };
 struct Program {
   std::vector<std::pair<Name, TypeSpec>> aliases;
+  std::vector<FunctionHeader> forwards;
   std::vector<Function> functions;
 };
 } // namespace sisal

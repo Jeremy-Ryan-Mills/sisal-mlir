@@ -18,6 +18,17 @@ struct Vector {
 };
 
 extern "C" {
+int32_t _mlir_ciface_sisal_call_forward();
+int32_t _mlir_ciface_sisal_later(int32_t);
+float _mlir_ciface_sisal_scalar_calls();
+float _mlir_ciface_sisal_call_borrowed(const Vector *, int32_t, int32_t,
+                                       int32_t);
+float _mlir_ciface_sisal_call_temporary(int32_t, int32_t);
+float _mlir_ciface_sisal_call_loop(int32_t);
+float _mlir_ciface_sisal_call_direct_array();
+int32_t _mlir_ciface_sisal_recursive(int32_t);
+int32_t _mlir_ciface_sisal_mutual_a(int32_t);
+
 float _mlir_ciface_sisal_dot_product(const Vector *, int32_t, const Vector *,
                                      int32_t, int32_t);
 int32_t _mlir_ciface_sisal_range_sum(int32_t, int32_t);
@@ -66,7 +77,13 @@ int main(int argc, char **argv) {
       _mlir_ciface_sisal_range_sum(max - 1, max);
     else if (test == "product-overflow")
       _mlir_ciface_sisal_arithmetic(0, min);
-    else if (test == "array-below")
+    else if (test == "call-overflow")
+      _mlir_ciface_sisal_later(max);
+    else if (test == "call-bounds") {
+      std::vector<float> data{1.0};
+      Vector array(data);
+      _mlir_ciface_sisal_call_borrowed(&array, -2, -2, -1);
+    } else if (test == "array-below")
       _mlir_ciface_sisal_range_element(-2, 0, -3);
     else if (test == "array-above")
       _mlir_ciface_sisal_range_element(-2, 0, 1);
@@ -117,6 +134,21 @@ int main(int argc, char **argv) {
   Vector cancellationArray(cancellation);
   equal(_mlir_ciface_sisal_copied_sum(&cancellationArray, 1, 3), 1.0F);
   equal(_mlir_ciface_sisal_copied_sum(&zeroArray, 1, 0), 0.0F);
+
+  equal(_mlir_ciface_sisal_call_forward(), 6);
+  equal(_mlir_ciface_sisal_scalar_calls(), 24.0F);
+  equal(_mlir_ciface_sisal_call_borrowed(&a, -2, -1, 0), 10.0F);
+  equal(_mlir_ciface_sisal_call_temporary(-2, 1), 10.0F);
+  equal(_mlir_ciface_sisal_call_temporary(max, min), 0.0F);
+  equal(_mlir_ciface_sisal_call_temporary(min, min), 2.5F);
+  equal(_mlir_ciface_sisal_call_temporary(max, max), 2.5F);
+  equal(_mlir_ciface_sisal_call_loop(3), 27.0F);
+  equal(_mlir_ciface_sisal_call_loop(0), 0.0F);
+  equal(_mlir_ciface_sisal_call_direct_array(), 6.0F);
+  equal(_mlir_ciface_sisal_recursive(0), 0);
+  equal(_mlir_ciface_sisal_recursive(3), 15);
+  equal(_mlir_ciface_sisal_mutual_a(0), 0);
+  equal(_mlir_ciface_sisal_mutual_a(3), 15);
 
   std::mt19937 random(42);
   // Large ranges catch accidental per-iteration stack allocation in lowering.

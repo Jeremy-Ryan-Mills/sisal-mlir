@@ -27,11 +27,16 @@ struct Binary {
 struct Load {
   Value array, index;
 };
+struct Call {
+  std::string function;
+  std::vector<Value> arguments;
+};
 struct Range;
 struct Instruction {
   Value result;
   size_t start;
-  std::variant<int32_t, float, Binary, Load, std::unique_ptr<Range>> operation;
+  std::variant<int32_t, float, Binary, Load, Call, std::unique_ptr<Range>>
+      operation;
 };
 struct Block {
   std::vector<Instruction> instructions;

@@ -119,7 +119,8 @@ int main(int argc, char **argv) {
   equal(_mlir_ciface_sisal_copied_sum(&zeroArray, 1, 0), 0.0F);
 
   std::mt19937 random(42);
-  for (int32_t length : {1, 2, 7, 31, 128, 1024}) {
+  // Large ranges catch accidental per-iteration stack allocation in lowering.
+  for (int32_t length : {1, 2, 7, 31, 128, 1024, 1048576}) {
     std::vector<float> left(length), right(length);
     float expected = 0.0F;
     for (int32_t i = 0; i < length; ++i) {

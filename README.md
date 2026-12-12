@@ -10,13 +10,15 @@ The current subset supports type aliases in declaration order, single-result fun
 
 Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` before committing a compiler change.
 
-## First executable milestone
+## CPU baseline
 
-Compile a SISAL function named `dot_product` into a native CPU object. A small host test will pass two contiguous arrays and an integer and check the returned scalar. Each array argument carries its data pointer, logical lower bound, and length. SISAL uses `dot` as a loop-generator keyword, hence the function name. The initial subset needs type aliases, integer and real scalars, rank-one arrays, single-assignment bindings, indexing, an inclusive integer range, and `value of sum`. [SISAL loop generators](https://kestrel.nmt.edu/~raymond/software/sisal/tutorial/10.More.loops.html)
+Run `cargo run --locked -- --emit-mlir examples/dot_product.sis` to emit a module for MLIR 18.1.3. The driver uses standard MLIR dialects directly. Each array parameter becomes a contiguous rank-one memref and a separate i32 logical lower bound. The native C wrapper takes a pointer to each memref descriptor followed by its origin. Scalar parameters and results pass by value. SISAL uses `dot` as a loop-generator keyword, hence the function name. The initial subset needs type aliases, integer and real scalars, rank-one arrays, single-assignment bindings, indexing, an inclusive integer range, and `value of sum`. [SISAL loop generators](https://kestrel.nmt.edu/~raymond/software/sisal/tutorial/10.More.loops.html)
 
-One acceptance case uses A indexed from 0 with values [99, 2, 3, 99] and B indexed from 1 with values [4, 5, 99]. For the range 1 through 2, the result must be 2 × 4 + 3 × 5 = **23**. This catches both an incorrect common array origin and a compiler that consumes the entire buffer. Also check a single iteration, an empty range, and an out-of-bounds access. Define the expected empty-sum result and bounds-error behavior against the language reference before implementing them. [Archived SISAL manuals](https://kestrel.nmt.edu/~raymond/software/sisal/)
+One acceptance case uses A indexed from 0 with values [99, 2, 3, 99] and B indexed from 1 with values [4, 5, 99]. For the range 1 through 2, the result must be 2 × 4 + 3 × 5 = **23**. This catches both an incorrect common array origin and a compiler that consumes the entire buffer. An empty numeric sum returns zero. For a nonempty sum, the CPU baseline folds from the left in source order. Range endpoints widen to i64 before conversion to a half-open interval, so a range ending at the largest i32 remains valid. [SISAL 1.2 language reference, §7.4](https://kestrel.nmt.edu/~raymond/software/sisal/SisalManual.pdf#page=59)
 
-## Compiler architecture
+Out-of-bounds array reads and i32 arithmetic overflow abort the native call. This is a subset restriction for the CPU baseline. Full SISAL supports typed error values. The host must provide valid descriptors for live contiguous buffers throughout the call.
+
+## Compiler architecture and roadmap
 
 | Stage | Proposed responsibility |
 | --- | --- |
@@ -34,7 +36,7 @@ After the dot product, try two consecutive array maps and inspect whether fusion
 
 | Path | Contents |
 | --- | --- |
-| `src/` | Rust compiler driver, LALRPOP grammar, syntax tree, diagnostics, and semantic analysis. |
+| `src/` | Rust driver, LALRPOP grammar, semantic analysis, typed operations, and textual MLIR emission. |
 | `examples/` | Small SISAL programs accepted by the compiler. |
 | `tests/` | Compiler behavior exercised through the command-line driver. |
 

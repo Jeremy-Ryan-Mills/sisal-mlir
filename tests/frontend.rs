@@ -164,3 +164,30 @@ fn cli_reports_usage_and_missing_files() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("examples/missing.sis"));
 }
+
+#[test]
+fn emits_structured_ir_with_source_locations() {
+    let out = invoke(&["--emit-mlir", "examples/dot_product.sis"], "");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ir = String::from_utf8(out.stdout).unwrap();
+    assert!(ir.contains("func.func @sisal_dot_product("));
+    assert!(ir.contains("scf.for"));
+    assert!(ir.contains("memref.load"));
+    assert!(ir.contains("loc(\"examples/dot_product.sis\":5:14)"));
+    assert!(!ir.contains("memref.alloc"));
+}
+
+#[test]
+fn invalid_module_emits_no_partial_ir() {
+    let out = invoke(
+        &["--emit-mlir", "-"],
+        "function ok(returns integer) 1 end function\nfunction bad(returns real) unknown end function",
+    );
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown value 'unknown'"));
+}

@@ -1,13 +1,20 @@
 mod ast;
 mod check;
 mod diagnostic;
+mod ir;
+mod mlir;
 
 use diagnostic::Diagnostic;
-use std::{env, fs, io, path::Path, process::ExitCode};
+use std::{
+    env, fs,
+    io::{self, Write},
+    path::Path,
+    process::ExitCode,
+};
 
 lalrpop_util::lalrpop_mod!(grammar);
 
-const USAGE: &str = "usage: sisalc --check <source.sis|->";
+const USAGE: &str = "usage: sisalc <--check|--emit-mlir> <source.sis|->";
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
@@ -16,7 +23,8 @@ fn run() -> Result<(), String> {
         println!("{USAGE}");
         return Ok(());
     }
-    if mode.as_deref() != Some("--check".as_ref()) || args.len() != 1 {
+    let mode = mode.as_deref().and_then(|s| s.to_str());
+    if !matches!(mode, Some("--check" | "--emit-mlir")) || args.len() != 1 {
         return Err(USAGE.into());
     }
     let file = args.next().expect("one source path");
@@ -32,7 +40,15 @@ fn run() -> Result<(), String> {
     let program = grammar::ProgramParser::new()
         .parse(&folded)
         .map_err(|error| Diagnostic::from_parse(error, &source).render(path, &source))?;
-    check::program(&program).map_err(|error| error.render(path, &source))
+    let functions = check::program(&program).map_err(|error| error.render(path, &source))?;
+    if mode == Some("--emit-mlir") {
+        let module = mlir::emit(&functions, path, &source);
+        io::stdout()
+            .lock()
+            .write_all(module.as_bytes())
+            .map_err(|e| format!("standard output: {e}"))?;
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {

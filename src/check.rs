@@ -1,38 +1,15 @@
-use crate::ast::*;
+use crate::ast::{Expr, ExprKind, Function, Name, Operator, Program, Scalar, TypeSpec};
 use crate::diagnostic::Diagnostic;
+use crate::ir::{self, Block, Instruction, Operation, Type, Value};
 use std::collections::{HashMap, HashSet, hash_map::Entry};
-use std::fmt;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Type {
-    Scalar(Scalar),
-    Array(Scalar),
-}
+type Names<'a, T> = HashMap<&'a str, T>;
+const INTEGER: Type = Type::Scalar(Scalar::Integer);
 
-impl fmt::Display for Scalar {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Integer => "integer",
-            Self::Real => "real",
-        })
-    }
-}
-
-impl fmt::Display for Type {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Scalar(scalar) => write!(f, "{scalar}"),
-            Self::Array(element) => write!(f, "array [{element}]"),
-        }
-    }
-}
-
-type Names<'a> = HashMap<&'a str, Type>;
-
-fn declare<'a>(names: &mut Names<'a>, name: Name<'a>, ty: Type) -> Result<(), Diagnostic> {
+fn declare<'a, T>(names: &mut Names<'a, T>, name: Name<'a>, value: T) -> Result<(), Diagnostic> {
     match names.entry(name.text) {
         Entry::Vacant(slot) => {
-            slot.insert(ty);
+            slot.insert(value);
             Ok(())
         }
         Entry::Occupied(_) => Err(Diagnostic::new(
@@ -42,7 +19,7 @@ fn declare<'a>(names: &mut Names<'a>, name: Name<'a>, ty: Type) -> Result<(), Di
     }
 }
 
-fn resolve(spec: &TypeSpec<'_>, aliases: &Names<'_>) -> Result<Type, Diagnostic> {
+fn resolve(spec: &TypeSpec<'_>, aliases: &Names<'_, Type>) -> Result<Type, Diagnostic> {
     match spec {
         TypeSpec::Scalar(scalar) => Ok(Type::Scalar(*scalar)),
         TypeSpec::Alias(name) => aliases
@@ -59,142 +36,217 @@ fn resolve(spec: &TypeSpec<'_>, aliases: &Names<'_>) -> Result<Type, Diagnostic>
     }
 }
 
-pub(crate) fn program(program: &Program<'_>) -> Result<(), Diagnostic> {
+pub(crate) fn program<'a>(program: &Program<'a>) -> Result<Vec<ir::Function<'a>>, Diagnostic> {
     let mut aliases = Names::new();
     for (name, spec) in &program.aliases {
         let ty = resolve(spec, &aliases)?;
         declare(&mut aliases, *name, ty)?;
     }
-    let mut functions = HashSet::new();
-    for f in &program.functions {
-        if !functions.insert(f.name.text) {
-            return Err(Diagnostic::new(
-                f.name.start,
-                format!("duplicate function '{}'", f.name.text),
-            ));
-        }
-        let mut params = Names::new();
-        for group in &f.parameters {
-            let ty = resolve(&group.ty, &aliases)?;
-            for name in &group.names {
-                declare(&mut params, *name, ty)?;
-            }
-        }
-        let result = resolve(&f.result, &aliases)?;
-        if let Type::Array(_) = result {
-            return Err(Diagnostic::new(
-                f.name.start,
-                "this subset supports scalar function results",
-            ));
-        }
-        expect(&f.body, &mut vec![params], result, "function result")?;
-    }
-    Ok(())
-}
-
-fn lookup(name: Name<'_>, scopes: &[Names<'_>]) -> Result<Type, Diagnostic> {
-    scopes
+    let mut names = HashSet::new();
+    program
+        .functions
         .iter()
-        .rev()
-        .find_map(|names| names.get(name.text))
-        .copied()
-        .ok_or_else(|| Diagnostic::new(name.start, format!("unknown value '{}'", name.text)))
+        .map(|function| {
+            if !names.insert(function.name.text) {
+                return Err(Diagnostic::new(
+                    function.name.start,
+                    format!("duplicate function '{}'", function.name.text),
+                ));
+            }
+            check_function(function, &aliases)
+        })
+        .collect()
 }
 
-fn expect<'a>(
-    expr: &Expr<'a>,
-    scopes: &mut Vec<Names<'a>>,
-    expected: Type,
-    context: &str,
-) -> Result<(), Diagnostic> {
-    let actual = expression(expr, scopes)?;
-    if expected == actual {
-        Ok(())
-    } else {
-        Err(Diagnostic::new(
-            expr.start,
-            format!("{context} requires {expected}, found {actual}"),
-        ))
+fn check_function<'a>(
+    f: &Function<'a>,
+    aliases: &Names<'_, Type>,
+) -> Result<ir::Function<'a>, Diagnostic> {
+    let mut params = Names::new();
+    let mut parameters = Vec::new();
+    for group in &f.parameters {
+        let ty = resolve(&group.ty, aliases)?;
+        for name in &group.names {
+            let value = Value {
+                id: parameters.len(),
+                ty,
+            };
+            declare(&mut params, *name, value)?;
+            parameters.push(value);
+        }
     }
+    let ty = resolve(&f.result, aliases)?;
+    if let Type::Array(_) = ty {
+        return Err(Diagnostic::new(
+            f.name.start,
+            "this subset supports scalar function results",
+        ));
+    }
+    let mut checker = Checker {
+        next_id: parameters.len(),
+        scopes: vec![params],
+    };
+    let mut instructions = Vec::new();
+    let result = checker.expect(&f.body, &mut instructions, ty, "function result")?;
+    Ok(ir::Function {
+        name: f.name.text,
+        parameters,
+        body: Block {
+            instructions,
+            result,
+        },
+    })
 }
 
-fn expression<'a>(expr: &Expr<'a>, scopes: &mut Vec<Names<'a>>) -> Result<Type, Diagnostic> {
-    let integer = Type::Scalar(Scalar::Integer);
-    match &expr.kind {
-        ExprKind::Number {
-            digits,
-            scalar,
-            negative,
-        } => {
-            match scalar {
-                Scalar::Integer => {
-                    digits
-                        .parse::<i64>()
-                        .ok()
-                        .and_then(|v| i32::try_from(if *negative { -v } else { v }).ok())
-                        .ok_or_else(|| {
-                            Diagnostic::new(expr.start, "integer literal is outside the i32 range")
-                        })?;
+struct Checker<'a> {
+    next_id: usize,
+    scopes: Vec<Names<'a, Value>>,
+}
+
+impl<'a> Checker<'a> {
+    fn value(&mut self, ty: Type) -> Value {
+        let value = Value {
+            id: self.next_id,
+            ty,
+        };
+        self.next_id += 1;
+        value
+    }
+
+    fn lookup(&self, name: Name<'_>) -> Result<Value, Diagnostic> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name.text))
+            .copied()
+            .ok_or_else(|| Diagnostic::new(name.start, format!("unknown value '{}'", name.text)))
+    }
+
+    fn expect(
+        &mut self,
+        expr: &Expr<'a>,
+        block: &mut Vec<Instruction>,
+        expected: Type,
+        context: &str,
+    ) -> Result<Value, Diagnostic> {
+        let value = self.expression(expr, block)?;
+        if value.ty == expected {
+            Ok(value)
+        } else {
+            Err(Diagnostic::new(
+                expr.start,
+                format!("{context} requires {expected}, found {}", value.ty),
+            ))
+        }
+    }
+
+    fn expression(
+        &mut self,
+        expr: &Expr<'a>,
+        block: &mut Vec<Instruction>,
+    ) -> Result<Value, Diagnostic> {
+        let (ty, operation) = match &expr.kind {
+            ExprKind::Number {
+                digits,
+                scalar,
+                negative,
+            } => {
+                let op = match scalar {
+                    Scalar::Integer => {
+                        let n = digits
+                            .parse::<i64>()
+                            .ok()
+                            .and_then(|v| i32::try_from(if *negative { -v } else { v }).ok())
+                            .ok_or_else(|| {
+                                Diagnostic::new(
+                                    expr.start,
+                                    "integer literal is outside the i32 range",
+                                )
+                            })?;
+                        Operation::Integer(n)
+                    }
+                    Scalar::Real => {
+                        let n = digits
+                            .parse::<f32>()
+                            .ok()
+                            .filter(|v| v.is_finite())
+                            .ok_or_else(|| {
+                                Diagnostic::new(
+                                    expr.start,
+                                    "real literal is outside the finite f32 range",
+                                )
+                            })?;
+                        Operation::Real(if *negative { -n } else { n })
+                    }
+                };
+                (Type::Scalar(*scalar), op)
+            }
+            ExprKind::Variable(name) => return self.lookup(*name),
+            ExprKind::Index(name, index) => {
+                let array = self.lookup(*name)?;
+                let Type::Array(element) = array.ty else {
+                    return Err(Diagnostic::new(
+                        name.start,
+                        format!("'{}' is not an array", name.text),
+                    ));
+                };
+                let index = self.expect(index, block, INTEGER, "array index")?;
+                (Type::Scalar(element), Operation::Load { array, index })
+            }
+            ExprKind::Binary(left, op, right) => {
+                let lhs = self.expression(left, block)?;
+                let operator = match op {
+                    Operator::Add => "+",
+                    Operator::Subtract => "-",
+                    Operator::Multiply => "*",
+                };
+                if let Type::Array(_) = lhs.ty {
+                    return Err(Diagnostic::new(
+                        left.start,
+                        format!("operator '{operator}' requires scalar operands"),
+                    ));
                 }
-                Scalar::Real => {
-                    digits
-                        .parse::<f32>()
-                        .ok()
-                        .filter(|v| v.is_finite())
-                        .ok_or_else(|| {
-                            Diagnostic::new(
-                                expr.start,
-                                "real literal is outside the finite f32 range",
-                            )
-                        })?;
+                let rhs = self.expect(right, block, lhs.ty, operator)?;
+                (lhs.ty, Operation::Binary(*op, lhs, rhs))
+            }
+            ExprKind::Sum(sum) => {
+                let lower = self.expect(&sum.lower, block, INTEGER, "lower bound")?;
+                let upper = self.expect(&sum.upper, block, INTEGER, "upper bound")?;
+                let index = self.value(INTEGER);
+                self.scopes.push(HashMap::from([(sum.index.text, index)]));
+                let mut instructions = Vec::new();
+                for (name, expr) in &sum.bindings {
+                    let value = self.expression(expr, &mut instructions)?;
+                    declare(self.scopes.last_mut().expect("loop scope"), *name, value)?;
                 }
+                let term = self.expression(&sum.term, &mut instructions)?;
+                self.scopes.pop();
+                if let Type::Array(_) = term.ty {
+                    return Err(Diagnostic::new(
+                        sum.term.start,
+                        "sum requires a scalar term",
+                    ));
+                }
+                (
+                    term.ty,
+                    Operation::Sum {
+                        index,
+                        lower,
+                        upper,
+                        body: Block {
+                            instructions,
+                            result: term,
+                        },
+                    },
+                )
             }
-            Ok(Type::Scalar(*scalar))
-        }
-        ExprKind::Variable(name) => lookup(*name, scopes),
-        ExprKind::Index(name, index) => {
-            let Type::Array(element) = lookup(*name, scopes)? else {
-                return Err(Diagnostic::new(
-                    name.start,
-                    format!("'{}' is not an array", name.text),
-                ));
-            };
-            expect(index, scopes, integer, "array index")?;
-            Ok(Type::Scalar(element))
-        }
-        ExprKind::Binary(left, op, right) => {
-            let ty = expression(left, scopes)?;
-            let operator = match op {
-                Operator::Add => "+",
-                Operator::Subtract => "-",
-                Operator::Multiply => "*",
-            };
-            if let Type::Array(_) = ty {
-                return Err(Diagnostic::new(
-                    left.start,
-                    format!("operator '{operator}' requires scalar operands"),
-                ));
-            }
-            expect(right, scopes, ty, operator)?;
-            Ok(ty)
-        }
-        ExprKind::Sum(sum) => {
-            expect(&sum.lower, scopes, integer, "lower bound")?;
-            expect(&sum.upper, scopes, integer, "upper bound")?;
-            scopes.push(HashMap::from([(sum.index.text, integer)]));
-            for (name, value) in &sum.bindings {
-                let ty = expression(value, scopes)?;
-                declare(scopes.last_mut().expect("loop scope"), *name, ty)?;
-            }
-            let ty = expression(&sum.term, scopes)?;
-            scopes.pop();
-            match ty {
-                Type::Scalar(_) => Ok(ty),
-                Type::Array(_) => Err(Diagnostic::new(
-                    sum.term.start,
-                    "sum requires a scalar term",
-                )),
-            }
-        }
+        };
+        let result = self.value(ty);
+        block.push(Instruction {
+            result,
+            start: expr.start,
+            operation,
+        });
+        Ok(result)
     }
 }

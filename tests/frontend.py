@@ -299,13 +299,29 @@ class FrontendTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.count('"sisal.array_of"'), arrays)
 
+    def test_llvm_emission(self):
+        for optimization in ["-O0", "-O1"]:
+            with self.subTest(optimization=optimization):
+                result = subprocess.run(
+                    [COMPILER, optimization, "--emit-llvm", "examples/squared_distance.sis"],
+                    env={"PATH": ""}, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("define float @sisal_squared_distance(", result.stdout)
+                self.assertIn("define float @_mlir_ciface_sisal_squared_distance(", result.stdout)
+                self.assertNotIn(" = alloca ", result.stdout)
+                self.assertEqual("@malloc" in result.stdout, optimization == "-O0")
+
     def test_invalid_module_emits_no_partial_ir(self):
-        result = invoke(["--emit-mlir", "-"],
-                        "function ok(returns integer) 1 end function\n"
-                        "function bad(returns real) unknown end function")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertIn("unknown value 'unknown'", result.stderr)
+        for mode in ["--emit-sisal", "--emit-mlir", "--emit-llvm"]:
+            with self.subTest(mode=mode):
+                result = invoke([mode, "-"],
+                                "function ok(returns integer) 1 end function\n"
+                                "function bad(returns real) unknown end function")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("unknown value 'unknown'", result.stderr)
+
 
 
 if __name__ == "__main__":

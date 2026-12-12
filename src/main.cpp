@@ -1,6 +1,7 @@
 #include "Check.h"
 #include "Codegen.h"
 #include "Diagnostic.h"
+#include "LLVM.h"
 #include "Parser.h"
 #include "Sisal.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -17,7 +18,8 @@
 
 namespace {
 constexpr std::string_view usage =
-    "usage: sisalc [-O0|-O1] <--check|--emit-sisal|--emit-mlir> <source.sis|->";
+    "usage: sisalc [-O0|-O1] <--check|--emit-sisal|--emit-mlir|--emit-llvm> "
+    "<source.sis|->";
 
 int run(int argc, char **argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--help") {
@@ -36,7 +38,8 @@ int run(int argc, char **argv) {
     return 1;
   }
   std::string_view mode(argv[first]);
-  if (mode != "--check" && mode != "--emit-mlir" && mode != "--emit-sisal") {
+  if (mode != "--check" && mode != "--emit-mlir" && mode != "--emit-sisal" &&
+      mode != "--emit-llvm") {
     std::cerr << usage << '\n';
     return 1;
   }
@@ -59,15 +62,17 @@ int run(int argc, char **argv) {
     auto module = sisal::emit(functions, context, path, source);
     if (mlir::failed(mlir::verify(*module)))
       return 1;
-    if (optimize || mode == "--emit-mlir") {
+    if (optimize || mode != "--emit-sisal") {
       mlir::PassManager passes(&context);
       if (optimize)
         passes.addPass(sisal::createFuseArrayReductionPass());
-      if (mode == "--emit-mlir")
+      if (mode != "--emit-sisal")
         passes.addPass(sisal::createLowerToSCFPass());
       if (mlir::failed(passes.run(*module)))
         return 1;
     }
+    if (mode == "--emit-llvm")
+      return mlir::succeeded(sisal::emitLLVM(*module)) ? 0 : 1;
     module->print(llvm::outs(), mlir::OpPrintingFlags().enableDebugInfo());
     llvm::outs() << '\n';
     llvm::outs().flush();

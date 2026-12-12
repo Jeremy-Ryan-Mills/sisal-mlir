@@ -1,0 +1,8 @@
+type Vector = array [real];
+
+function dot_product(A, B : Vector; n : integer returns real)
+    for i in 1, n
+        x := A[i] * B[i]
+    returns value of sum x
+    end for
+end function

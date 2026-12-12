@@ -1,6 +1,14 @@
 # SISAL-MLIR
 
-A proposed compiler for the numerical core of SISAL 1.2. The first question is whether an ordinary SISAL expression can become one efficient native kernel. A dot product makes a good experiment. Its iterations can compute products independently, the return clause tells us how to combine them, and we can check whether the compiler ever allocates an array of products. The original tutorial uses this same pattern inside matrix multiplication. [SISAL tutorial introduction](https://kestrel.nmt.edu/~raymond/software/sisal/tutorial/01.Introduction.html)
+An experimental compiler for the numerical core of SISAL 1.2. The first question is whether an ordinary SISAL expression can become one efficient native kernel. A dot product makes a good experiment. Its iterations can compute products independently, the return clause tells us how to combine them, and we can check whether the compiler ever allocates an array of products. The original tutorial uses this same pattern inside matrix multiplication. [SISAL tutorial introduction](https://kestrel.nmt.edu/~raymond/software/sisal/tutorial/01.Introduction.html)
+
+## Using the front end
+
+Build with stable Rust and Cargo. Run `cargo run --locked -- --check examples/dot_product.sis` to parse and type-check the example. Use `-` for standard input. Successful checks are silent. Errors include the source path, line, and column.
+
+The current subset supports type aliases in declaration order, single-result functions, integer (i32) and real (f32) literals, rank-one array parameters, indexing, parentheses, and scalar `+`, `-`, and `*`. The range loop supports local bindings in definition order and a scalar sum. Names are ASCII, case-insensitive, and limited to 31 characters. Percent comments run to the end of the line. Function calls, general unary expressions, and other SISAL constructs are future work.
+
+Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` before committing a compiler change.
 
 ## First executable milestone
 
@@ -22,16 +30,15 @@ Each product can be computed independently, but grouping floating-point addition
 
 After the dot product, try two consecutive array maps and inspect whether fusion removes the intermediate allocation. Then try row-wise softmax, where each row's maximum and sum feed the output calculation. SISAL represents matrices as arrays of arrays, and rows can have different bounds. Use a dense matrix path when the compiler can establish compatible shapes and storage. A custom accelerator can branch from structured MLIR once a device or simulator defines its operations, memory, and scheduling constraints. [SISAL array bounds and ragged arrays](https://kestrel.nmt.edu/~raymond/software/sisal/tutorial/12.Advanced.arrays.html)
 
-## Proposed repository layout
+## Repository layout
 
-Create each path with its first consumer. The proposed implementation is an out-of-tree C++/MLIR project using CMake and a pinned LLVM revision.
-
-| Future path | Contents |
+| Path | Contents |
 | --- | --- |
-| `lib/Frontend/`, `lib/Dialect/Sisal/`, `lib/Conversion/` | Parsing and type checking, SISAL operations and verifiers, and lowering passes. |
-| `tools/sisalc/` | Compiler driver with a way to inspect IR at each lowering boundary. |
-| `test/` | Source diagnostics, focused IR checks with lit/FileCheck, and executable cases such as the offset dot product. |
-| `bench/` | Workload definitions, baseline implementations, and a runner. Reuse correctness inputs where practical. |
+| `src/` | Rust compiler driver, LALRPOP grammar, syntax tree, diagnostics, and semantic analysis. |
+| `examples/` | Small SISAL programs accepted by the compiler. |
+| `tests/` | Compiler behavior exercised through the command-line driver. |
+
+Add backend passes and benchmarks alongside their first working examples. Generated files belong in Cargo's target directory or the local benchmark results directory.
 
 ## Benchmark plan
 

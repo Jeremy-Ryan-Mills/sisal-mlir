@@ -1,0 +1,66 @@
+use crate::ast::*;
+use crate::diagnostic::Diagnostic;
+use lalrpop_util::ParseError;
+
+grammar;
+extern { type Error = Diagnostic; }
+
+pub Program: Program<'input> = <aliases:Alias*> <functions:Function+> => Program { aliases, functions };
+Alias: (Name<'input>, TypeSpec<'input>) = "type" <Name> "=" <TypeSpec> ";";
+TypeSpec: TypeSpec<'input> = {
+    "integer" => TypeSpec::Scalar(Scalar::Integer),
+    "real" => TypeSpec::Scalar(Scalar::Real),
+    <at:@L> "array" "[" <element:TypeSpec> "]" => TypeSpec::Array(at, Box::new(element)),
+    <Name> => TypeSpec::Alias(<>),
+};
+
+Function: Function<'input> =
+    "function" <name:Name> "(" <parameters:List<Param, ";">?> "returns" <result:TypeSpec> ")"
+    <body:Expr> "end" "function" => Function { name, parameters: parameters.unwrap_or_default(), result, body };
+Param: ParameterGroup<'input> = <names:List<Name, ",">> ":" <ty:TypeSpec> => ParameterGroup { names, ty };
+List<T, Sep>: Vec<T> = <mut items:(<T> Sep)*> <last:T> => { items.push(last); items };
+
+Expr: Expr<'input> = {
+    <left:Expr> <op:AddOp> <right:Product> => Expr { start: left.start, kind: ExprKind::Binary(Box::new(left), op, Box::new(right)) },
+    Product,
+};
+AddOp: Operator = { "+" => Operator::Add, "-" => Operator::Subtract };
+Product: Expr<'input> = {
+    <left:Product> "*" <right:Atom> => Expr { start: left.start, kind: ExprKind::Binary(Box::new(left), Operator::Multiply, Box::new(right)) },
+    Atom,
+};
+Atom: Expr<'input> = {
+    "(" <Expr> ")",
+    <name:Name> "[" <index:Expr> "]" => Expr { start: name.start, kind: ExprKind::Index(name, Box::new(index)) },
+    <name:Name> => Expr { start: name.start, kind: ExprKind::Variable(name) },
+    <start:@L> <negative:"-"?> <number:Number> => Expr {
+        start, kind: ExprKind::Number { digits: number.0, scalar: number.1, negative: negative.is_some() },
+    },
+    <at:@L> "for" <index:Name> "in" <lower:Expr> "," <upper:Expr> <bindings:Bindings>
+    "returns" "value" "of" "sum" <term:Expr> "end" "for" =>
+        Expr { start: at, kind: ExprKind::Sum(Box::new(Sum { index, lower, upper, bindings, term })) },
+};
+Number: (&'input str, Scalar) = { <INTEGER> => (<>, Scalar::Integer), <REAL> => (<>, Scalar::Real) };
+Binding: (Name<'input>, Expr<'input>) = <Name> ":=" <Expr>;
+Bindings: Vec<(Name<'input>, Expr<'input>)> = <mut items:(<Binding> ";")*> <last:Binding?> => {
+    items.extend(last);
+    items
+};
+Name: Name<'input> = <start:@L> <text:IDENT> =>? {
+    if text.len() > 31 {
+        Err(ParseError::User { error: Diagnostic::new(start, "this subset supports identifiers up to 31 characters") })
+    } else {
+        Ok(Name { start, text })
+    }
+};
+
+match {
+    r"[ \t\r\n]+" => { },
+    r"%[^\r\n]*" => { },
+    r"[0-9]+(\.[0-9]*([e][+-]?[0-9]+)?|[e][+-]?[0-9]+)" => REAL,
+    r"[0-9]+" => INTEGER,
+    _,
+    r"at|boolean|catenate|character|cross|define|dot|double_real|else|elseif|error|false|forward|global|greatest|if|initial|is|least|left|let|nil|null|old|otherwise|product|record|repeat|replace|right|stream|tag|tagcase|then|tree|true|union|unless|until|when|while" => RESERVED,
+} else {
+    r"[a-z][a-z0-9_]*" => IDENT,
+}

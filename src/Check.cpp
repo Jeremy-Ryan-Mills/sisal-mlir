@@ -30,6 +30,8 @@ ir::Type resolve(const TypeSpec &spec, const Names<ir::Type> &aliases) {
       resolve(*std::get<std::unique_ptr<TypeSpec>>(spec.kind), aliases);
   if (element.array)
     throw Diagnostic(spec.start, "this subset supports rank-one arrays");
+  if (element.scalar == Scalar::Boolean)
+    throw Diagnostic(spec.start, "this subset supports numeric array elements");
   return {element.scalar, true};
 }
 
@@ -140,6 +142,9 @@ private:
           numberValue.changeSign();
         operation = numberValue.convertToFloat();
       }
+    } else if (auto boolean = std::get_if<bool>(&expr.kind)) {
+      type = {Scalar::Boolean};
+      operation = *boolean;
     } else if (auto name = std::get_if<Name>(&expr.kind)) {
       return lookup(*name);
     } else if (auto index = std::get_if<Index>(&expr.kind)) {
@@ -172,6 +177,34 @@ private:
                                        " to '" + call->function.text + "'"));
       type = signature.result;
       operation = ir::Call{call->function.text, std::move(arguments)};
+    } else if (auto compare = std::get_if<Compare>(&expr.kind)) {
+      auto left = expression(*compare->left, block);
+      if (left.type.array)
+        throw Diagnostic(compare->left->start,
+                         "comparison requires scalar operands");
+      if (left.type.scalar == Scalar::Boolean &&
+          compare->op != Comparison::Equal &&
+          compare->op != Comparison::NotEqual)
+        throw Diagnostic(expr.start,
+                         "ordered comparison requires numeric operands");
+      auto right = expect(*compare->right, block, left.type, "comparison");
+      type = {Scalar::Boolean};
+      operation = ir::Compare{compare->op, left, right};
+    } else if (auto conditional = std::get_if<Conditional>(&expr.kind)) {
+      auto condition = expect(*conditional->condition, block, {Scalar::Boolean},
+                              "if condition");
+      std::vector<ir::Instruction> thenInstructions, elseInstructions;
+      auto thenResult = expression(*conditional->thenBranch, thenInstructions);
+      if (thenResult.type.array)
+        throw Diagnostic(expr.start,
+                         "this subset supports scalar conditional results");
+      auto elseResult = expect(*conditional->elseBranch, elseInstructions,
+                               thenResult.type, "else branch");
+      type = thenResult.type;
+      operation = std::make_unique<ir::Conditional>(
+          ir::Conditional{condition,
+                          {std::move(thenInstructions), thenResult},
+                          {std::move(elseInstructions), elseResult}});
     } else if (auto binary = std::get_if<Binary>(&expr.kind)) {
       auto left = expression(*binary->left, block);
       std::string op = binary->op == Operator::Add        ? "+"
@@ -180,6 +213,9 @@ private:
       if (left.type.array)
         throw Diagnostic(binary->left->start,
                          "operator '" + op + "' requires scalar operands");
+      if (left.type.scalar == Scalar::Boolean)
+        throw Diagnostic(expr.start,
+                         "operator '" + op + "' requires numeric operands");
       auto right = expect(*binary->right, block, left.type, op);
       type = left.type;
       operation = ir::Binary{binary->op, left, right};
@@ -216,6 +252,11 @@ private:
             loop.returns == LoopReturn::Sum
                 ? "sum requires a scalar term"
                 : "array of requires a scalar element in this rank-one subset");
+      if (term.type.scalar == Scalar::Boolean)
+        throw Diagnostic(loop.term->start,
+                         loop.returns == LoopReturn::Sum
+                             ? "sum requires a numeric term"
+                             : "this subset supports numeric array elements");
       type = {term.type.scalar, loop.returns == LoopReturn::Array};
       operation = std::make_unique<ir::Range>(
           ir::Range{index, lower, upper, {std::move(body), term}});

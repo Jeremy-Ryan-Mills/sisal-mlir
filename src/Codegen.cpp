@@ -4,8 +4,11 @@
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
+#include "llvm/Support/ErrorHandling.h"
 #include <algorithm>
 #include <unordered_map>
+#include <utility>
 
 using namespace mlir;
 
@@ -14,6 +17,25 @@ namespace {
 struct ArrayValue {
   Value storage, origin;
 };
+
+std::pair<arith::CmpIPredicate, arith::CmpFPredicate>
+predicates(Comparison op) {
+  switch (op) {
+  case Comparison::Equal:
+    return {arith::CmpIPredicate::eq, arith::CmpFPredicate::OEQ};
+  case Comparison::NotEqual:
+    return {arith::CmpIPredicate::ne, arith::CmpFPredicate::UNE};
+  case Comparison::Less:
+    return {arith::CmpIPredicate::slt, arith::CmpFPredicate::OLT};
+  case Comparison::LessEqual:
+    return {arith::CmpIPredicate::sle, arith::CmpFPredicate::OLE};
+  case Comparison::Greater:
+    return {arith::CmpIPredicate::sgt, arith::CmpFPredicate::OGT};
+  case Comparison::GreaterEqual:
+    return {arith::CmpIPredicate::sge, arith::CmpFPredicate::OGE};
+  }
+  llvm_unreachable("unknown comparison operator");
+}
 
 class Emitter {
 public:
@@ -69,6 +91,8 @@ private:
   Type type(ir::Type value) {
     Type scalar = value.scalar == Scalar::Integer ? Type(builder.getI32Type())
                                                   : Type(builder.getF32Type());
+    if (value.scalar == Scalar::Boolean)
+      scalar = builder.getI1Type();
     if (value.array)
       return MemRefType::get({ShapedType::kDynamic}, scalar);
     return scalar;
@@ -112,6 +136,28 @@ private:
     return result;
   }
 
+  Value comparison(Location loc, const ir::Compare &compare) {
+    Value left = get(compare.left), right = get(compare.right);
+    auto [integer, real] = predicates(compare.op);
+    if (left.getType().isF32())
+      return builder.create<arith::CmpFOp>(loc, real, left, right);
+    return builder.create<arith::CmpIOp>(loc, integer, left, right);
+  }
+
+  Value conditional(Location loc, ir::Type resultType,
+                    const ir::Conditional &conditional) {
+    auto op = builder.create<scf::IfOp>(loc, TypeRange{type(resultType)},
+                                        get(conditional.condition), true);
+    OpBuilder::InsertionGuard guard(builder);
+    builder.setInsertionPointToStart(op.thenBlock());
+    Value thenResult = block(conditional.thenBranch);
+    builder.create<scf::YieldOp>(loc, thenResult);
+    builder.setInsertionPointToStart(op.elseBlock());
+    Value elseResult = block(conditional.elseBranch);
+    builder.create<scf::YieldOp>(loc, elseResult);
+    return op.getResult(0);
+  }
+
   Value load(Location loc, const ir::Load &load) {
     auto array = arrays.at(load.array.id);
     Type element = cast<MemRefType>(array.storage.getType()).getElementType();
@@ -152,6 +198,13 @@ private:
       else if (auto real = std::get_if<float>(&inst.operation))
         result = builder.create<arith::ConstantFloatOp>(
             loc, llvm::APFloat(*real), builder.getF32Type());
+      else if (auto boolean = std::get_if<bool>(&inst.operation))
+        result = builder.create<arith::ConstantIntOp>(loc, *boolean, 1);
+      else if (auto compare = std::get_if<ir::Compare>(&inst.operation))
+        result = comparison(loc, *compare);
+      else if (auto branch = std::get_if<std::unique_ptr<ir::Conditional>>(
+                   &inst.operation))
+        result = conditional(loc, inst.result.type, **branch);
       else if (auto binary = std::get_if<ir::Binary>(&inst.operation))
         result =
             arithmetic(loc, binary->op, get(binary->left), get(binary->right));

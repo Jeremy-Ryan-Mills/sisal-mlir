@@ -12,7 +12,9 @@ struct Type {
   }
   bool operator!=(Type other) const { return !(*this == other); }
   std::string str() const {
-    std::string element = scalar == Scalar::Integer ? "integer" : "real";
+    std::string element = scalar == Scalar::Integer ? "integer"
+                          : scalar == Scalar::Real  ? "real"
+                                                    : "boolean";
     return array ? "array [" + element + "]" : element;
   }
 };
@@ -24,6 +26,10 @@ struct Binary {
   Operator op;
   Value left, right;
 };
+struct Compare {
+  Comparison op;
+  Value left, right;
+};
 struct Load {
   Value array, index;
 };
@@ -32,10 +38,12 @@ struct Call {
   std::vector<Value> arguments;
 };
 struct Range;
+struct Conditional;
 struct Instruction {
   Value result;
   size_t start;
-  std::variant<int32_t, float, Binary, Load, Call, std::unique_ptr<Range>>
+  std::variant<int32_t, float, bool, Binary, Compare, Load, Call,
+               std::unique_ptr<Range>, std::unique_ptr<Conditional>>
       operation;
 };
 struct Block {
@@ -45,6 +53,10 @@ struct Block {
 struct Range {
   Value index, lower, upper;
   Block body;
+};
+struct Conditional {
+  Value condition;
+  Block thenBranch, elseBranch;
 };
 struct Function {
   std::string name;

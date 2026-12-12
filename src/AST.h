@@ -11,7 +11,7 @@ struct Name {
   std::string text;
   size_t start;
 };
-enum class Scalar { Integer, Real };
+enum class Scalar { Integer, Real, Boolean };
 struct TypeSpec {
   size_t start;
   std::variant<Scalar, Name, std::unique_ptr<TypeSpec>> kind;
@@ -37,6 +37,22 @@ struct Binary {
   Operator op;
   ExprPtr right;
 };
+enum class Comparison {
+  Equal,
+  NotEqual,
+  Less,
+  LessEqual,
+  Greater,
+  GreaterEqual
+};
+struct Compare {
+  ExprPtr left;
+  Comparison op;
+  ExprPtr right;
+};
+struct Conditional {
+  ExprPtr condition, thenBranch, elseBranch;
+};
 struct Binding {
   Name name;
   ExprPtr value;
@@ -55,7 +71,9 @@ struct For {
 };
 struct Expr {
   size_t start;
-  std::variant<Number, Name, Index, Call, Binary, Let, For> kind;
+  std::variant<Number, bool, Name, Index, Call, Binary, Compare, Conditional,
+               Let, For>
+      kind;
 };
 struct ParameterGroup {
   std::vector<Name> names;

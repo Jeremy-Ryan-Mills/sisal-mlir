@@ -83,9 +83,10 @@ public:
       return {real ? TokenKind::Real : TokenKind::Integer,
               std::string(source.substr(start, pos - start)), start, pos};
     }
-    if (std::string_view("()[],:;=+-*").find(c) == std::string_view::npos)
+    if (std::string_view("()[],:;=+-*<>~").find(c) == std::string_view::npos)
       throw Diagnostic(start, "invalid character");
-    if (c == ':' && pos < source.size() && source[pos] == '=')
+    if ((c == ':' || c == '<' || c == '>' || c == '~') && pos < source.size() &&
+        source[pos] == '=')
       ++pos;
     return {TokenKind::Symbol, std::string(source.substr(start, pos - start)),
             start, pos};
@@ -159,6 +160,8 @@ private:
       return {start, Scalar::Integer};
     if (take("real"))
       return {start, Scalar::Real};
+    if (take("boolean"))
+      return {start, Scalar::Boolean};
     if (take("array")) {
       expect("[");
       auto element = std::make_unique<TypeSpec>(type());
@@ -208,6 +211,27 @@ private:
     return result;
   }
   ExprPtr expression() {
+    auto left = sum();
+    Comparison op;
+    if (take("="))
+      op = Comparison::Equal;
+    else if (take("~="))
+      op = Comparison::NotEqual;
+    else if (take("<"))
+      op = Comparison::Less;
+    else if (take("<="))
+      op = Comparison::LessEqual;
+    else if (take(">"))
+      op = Comparison::Greater;
+    else if (take(">="))
+      op = Comparison::GreaterEqual;
+    else
+      return left;
+    size_t start = left->start;
+    return std::make_unique<Expr>(
+        Expr{start, Compare{std::move(left), op, sum()}});
+  }
+  ExprPtr sum() {
     auto left = product();
     while (token.text == "+" || token.text == "-") {
       Operator op = token.text == "+" ? Operator::Add : Operator::Subtract;
@@ -227,8 +251,33 @@ private:
     }
     return left;
   }
+  ExprPtr conditional(size_t start) {
+    auto condition = expression();
+    expect("then");
+    auto thenBranch = expression();
+    ExprPtr elseBranch;
+    if (token.text == "elseif") {
+      size_t next = token.start;
+      advance();
+      elseBranch = conditional(next);
+    } else {
+      expect("else");
+      elseBranch = expression();
+      expect("end");
+      expect("if");
+    }
+    return std::make_unique<Expr>(
+        Expr{start, Conditional{std::move(condition), std::move(thenBranch),
+                                std::move(elseBranch)}});
+  }
   ExprPtr atom() {
     size_t start = token.start;
+    if (take("if"))
+      return conditional(start);
+    if (take("true"))
+      return std::make_unique<Expr>(Expr{start, true});
+    if (take("false"))
+      return std::make_unique<Expr>(Expr{start, false});
     if (take("(")) {
       auto result = expression();
       expect(")");

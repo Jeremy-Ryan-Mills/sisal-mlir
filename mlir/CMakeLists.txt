@@ -10,7 +10,7 @@ mlir_tablegen(SisalOps.h.inc -gen-op-decls)
 mlir_tablegen(SisalOps.cpp.inc -gen-op-defs)
 add_public_tablegen_target(SisalIncGen)
 
-add_library(SisalDialect Sisal.cpp LowerToSCF.cpp)
+add_library(SisalDialect Sisal.cpp LowerToSCF.cpp FuseArrayReduction.cpp)
 add_dependencies(SisalDialect SisalIncGen)
 target_include_directories(SisalDialect PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(SisalDialect SYSTEM PUBLIC ${CMAKE_CURRENT_BINARY_DIR}

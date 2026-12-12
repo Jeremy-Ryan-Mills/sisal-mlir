@@ -1,8 +1,10 @@
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <random>
 #include <string_view>
 #include <vector>
 
@@ -28,6 +30,8 @@ float _mlir_ciface_sisal_squared_distance(const Vector *, int32_t,
                                           int32_t);
 int32_t _mlir_ciface_sisal_range_element(int32_t, int32_t, int32_t);
 int32_t _mlir_ciface_sisal_sum_rows();
+float _mlir_ciface_sisal_copied_sum(const Vector *, int32_t, int32_t);
+float _mlir_ciface_sisal_trapping_consumer(const Vector *, int32_t, int32_t);
 }
 
 static float dot(const std::vector<float> &a, int32_t aLo,
@@ -48,6 +52,9 @@ int main(int argc, char **argv) {
   constexpr int32_t min = std::numeric_limits<int32_t>::min();
   constexpr int32_t max = std::numeric_limits<int32_t>::max();
   if (argc > 1) {
+    // MLIR's assert lowering prints to stdout immediately before aborting.
+    if (std::setvbuf(stdout, nullptr, _IONBF, 0) != 0)
+      return 1;
     std::string_view test = argv[1];
     if (test == "below-origin")
       dot({1.0}, 2, {1.0}, 1, 1);
@@ -67,7 +74,14 @@ int main(int argc, char **argv) {
       _mlir_ciface_sisal_range_element(9, 8, 1);
     else if (test == "array-allocation")
       _mlir_ciface_sisal_range_element(min, max, 0);
-    else {
+    else if (test == "fused-source-bounds" || test == "fusion-trap-order") {
+      std::vector<float> data{1.0, 2.0};
+      Vector array(data);
+      if (test == "fused-source-bounds")
+        _mlir_ciface_sisal_copied_sum(&array, 1, 3);
+      else
+        _mlir_ciface_sisal_trapping_consumer(&array, 1, 3);
+    } else {
       std::cerr << "unknown test case " << test << '\n';
       return 1;
     }
@@ -96,4 +110,28 @@ int main(int argc, char **argv) {
   equal(_mlir_ciface_sisal_range_element(min, min, min), min);
   equal(_mlir_ciface_sisal_range_element(max, max, max), max);
   equal(_mlir_ciface_sisal_sum_rows(), 3);
+  std::vector<float> zeros{-0.0};
+  Vector zeroArray(zeros);
+  equal(std::signbit(_mlir_ciface_sisal_copied_sum(&zeroArray, 1, 1)), true);
+  std::vector<float> cancellation{1e20F, -1e20F, 1.0F};
+  Vector cancellationArray(cancellation);
+  equal(_mlir_ciface_sisal_copied_sum(&cancellationArray, 1, 3), 1.0F);
+  equal(_mlir_ciface_sisal_copied_sum(&zeroArray, 1, 0), 0.0F);
+
+  std::mt19937 random(42);
+  for (int32_t length : {1, 2, 7, 31, 128, 1024}) {
+    std::vector<float> left(length), right(length);
+    float expected = 0.0F;
+    for (int32_t i = 0; i < length; ++i) {
+      left[i] = (static_cast<int32_t>(random() % 20001) - 10000) / 71.0F;
+      right[i] = (static_cast<int32_t>(random() % 20001) - 10000) / 113.0F;
+      float difference = left[i] - right[i];
+      float term = difference * difference;
+      expected = i == 0 ? term : expected + term;
+    }
+    Vector lhs(left), rhs(right);
+    equal(
+        _mlir_ciface_sisal_squared_distance(&lhs, -3, &rhs, -3, -3, length - 4),
+        expected);
+  }
 }

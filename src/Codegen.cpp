@@ -157,7 +157,19 @@ private:
             arithmetic(loc, binary->op, get(binary->left), get(binary->right));
       else if (auto read = std::get_if<ir::Load>(&inst.operation))
         result = load(loc, *read);
-      else
+      else if (auto call = std::get_if<ir::Call>(&inst.operation)) {
+        SmallVector<Value> arguments;
+        for (auto arg : call->arguments) {
+          arguments.push_back(get(arg));
+          if (arg.type.array)
+            arguments.push_back(arrays.at(arg.id).origin);
+        }
+        result = builder
+                     .create<func::CallOp>(loc, "sisal_" + call->function,
+                                           TypeRange{type(inst.result.type)},
+                                           arguments)
+                     .getResult(0);
+      } else
         result = range(loc, inst.result,
                        *std::get<std::unique_ptr<ir::Range>>(inst.operation));
       values[inst.result.id] = result;

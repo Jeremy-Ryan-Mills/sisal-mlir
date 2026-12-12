@@ -109,6 +109,8 @@ public:
       expect(";");
       result.aliases.emplace_back(std::move(alias), std::move(spec));
     }
+    while (take("forward"))
+      result.forwards.push_back(header());
     do {
       result.functions.push_back(function());
     } while (token.kind != TokenKind::End);
@@ -165,7 +167,7 @@ private:
     }
     return {start, name()};
   }
-  Function function() {
+  FunctionHeader header() {
     expect("function");
     Name fn = name();
     expect("(");
@@ -183,11 +185,14 @@ private:
     expect("returns");
     TypeSpec result = type();
     expect(")");
+    return {std::move(fn), std::move(parameters), std::move(result)};
+  }
+  Function function() {
+    auto declaration = header();
     auto body = expression();
     expect("end");
     expect("function");
-    return {std::move(fn), std::move(parameters), std::move(result),
-            std::move(body)};
+    return {std::move(declaration), std::move(body)};
   }
   std::vector<Binding> bindings(bool required) {
     std::vector<Binding> result;
@@ -265,6 +270,17 @@ private:
     }
     if (token.kind == TokenKind::Name) {
       Name variable = name();
+      if (take("(")) {
+        std::vector<ExprPtr> arguments;
+        if (token.text != ")") {
+          do {
+            arguments.push_back(expression());
+          } while (take(","));
+        }
+        expect(")");
+        return std::make_unique<Expr>(
+            Expr{start, Call{std::move(variable), std::move(arguments)}});
+      }
       if (take("[")) {
         auto index = expression();
         expect("]");

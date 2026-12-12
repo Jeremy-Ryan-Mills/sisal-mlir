@@ -23,7 +23,7 @@ jobs:
       - name: Install LLVM and MLIR 18
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y llvm-18 mlir-18-tools
+          sudo apt-get install --no-install-recommends -y cmake ninja-build llvm-18-dev libmlir-18-dev mlir-18-tools
           echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
       - name: Test native kernels
         run: tests/native/run.sh

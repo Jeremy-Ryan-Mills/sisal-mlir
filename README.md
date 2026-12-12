@@ -31,7 +31,7 @@ ctest --test-dir build/compiler --output-on-failure
 tests/native/run.sh
 ```
 
-The native tests require x86-64 Linux and LLVM tools on `PATH`. They compile and execute the kernels and check runtime traps. For benchmarks, check the results and report compilation, data transfer, and warmed execution times separately.
+The native tests require x86-64 Linux and LLVM tools on `PATH`. They compile and execute the kernels and check runtime traps. Benchmark materialized and fused squared distance with `python3 bench/squared_distance.py > build/squared-distance.json`. The standard-library runner checks bitwise agreement with an ordered f32 reference, then records compilation, input setup and warmed execution separately. Execution samples include Python-to-native call overhead.
 
 ## VS Code
 

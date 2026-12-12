@@ -1,9 +1,9 @@
 #include "Codegen.h"
+#include "Sisal.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
-#include "mlir/Dialect/SCF/IR/SCF.h"
 #include <algorithm>
 #include <unordered_map>
 
@@ -133,78 +133,27 @@ private:
   }
 
   Value range(Location loc, ir::Value result, const ir::Range &range) {
-    // Widen before converting the inclusive upper bound to an exclusive bound.
-    Value lower = builder.create<arith::ExtSIOp>(loc, builder.getI64Type(),
-                                                 get(range.lower));
-    Value upper = builder.create<arith::ExtSIOp>(loc, builder.getI64Type(),
-                                                 get(range.upper));
-    Value step = builder.create<arith::ConstantIntOp>(loc, 1, 64);
-    Value end = builder.create<arith::AddIOp>(loc, upper, step);
-    if (result.type.array)
-      return arrayOf(loc, result, range, lower, end, step);
-    Type scalar = type(result.type);
-    Value zero =
-        builder.create<arith::ConstantOp>(loc, builder.getZeroAttr(scalar));
-    auto loop = builder.create<scf::ForOp>(
-        loc, lower, end, step, ValueRange{zero},
-        [&](OpBuilder &, Location loc, Value iv, ValueRange args) {
-          OpBuilder::InsertionGuard guard(builder);
-          builder.setInsertionPointToEnd(iv.getParentBlock());
-          values[range.index.id] =
-              builder.create<arith::TruncIOp>(loc, builder.getI32Type(), iv);
-          Value term = block(range.body);
-          Value next = arithmetic(loc, Operator::Add, args.front(), term);
-          if (scalar.isF32()) {
-            // Starting from the first term preserves a singleton negative zero.
-            Value first = builder.create<arith::CmpIOp>(
-                loc, arith::CmpIPredicate::eq, iv, lower);
-            next = builder.create<arith::SelectOp>(loc, first, term, next);
-          }
-          builder.create<scf::YieldOp>(loc, next);
-        });
-    return loop.getResult(0);
-  }
-
-  Value arrayOf(Location loc, ir::Value result, const ir::Range &range,
-                Value lower, Value end, Value step) {
-    Value nonempty = builder.create<arith::CmpIOp>(
-        loc, arith::CmpIPredicate::slt, lower, end);
-    Value span = builder.create<arith::SubIOp>(loc, end, lower);
-    Value zero = builder.create<arith::ConstantIntOp>(loc, 0, 64);
-    Value count = builder.create<arith::SelectOp>(loc, nonempty, span, zero);
-    Value size =
-        builder.create<arith::IndexCastOp>(loc, builder.getIndexType(), count);
-    Value one = builder.create<arith::ConstantIntOp>(loc, 1, 32);
-    Value origin =
-        builder.create<arith::SelectOp>(loc, nonempty, get(range.lower), one);
-    Value array = builder.create<memref::AllocOp>(
-        loc, cast<MemRefType>(type(result.type)), ValueRange{size});
-    Value address =
-        builder.create<memref::ExtractAlignedPointerAsIndexOp>(loc, array);
-    Value null = builder.create<arith::ConstantIndexOp>(loc, 0);
-    Value allocated = builder.create<arith::CmpIOp>(
-        loc, arith::CmpIPredicate::ne, address, null);
-    Value empty = builder.create<arith::CmpIOp>(loc, arith::CmpIPredicate::eq,
-                                                count, zero);
-    // A zero-length allocation may legally return null.
-    Value ok = builder.create<arith::OrIOp>(loc, allocated, empty);
-    builder.create<cf::AssertOp>(loc, ok, "array allocation failed");
-    builder.create<scf::ForOp>(
-        loc, lower, end, step, ValueRange{},
-        [&](OpBuilder &, Location loc, Value iv, ValueRange) {
-          OpBuilder::InsertionGuard guard(builder);
-          builder.setInsertionPointToEnd(iv.getParentBlock());
-          values[range.index.id] =
-              builder.create<arith::TruncIOp>(loc, builder.getI32Type(), iv);
-          Value term = block(range.body);
-          Value offset = builder.create<arith::SubIOp>(loc, iv, lower);
-          Value pos = builder.create<arith::IndexCastOp>(
-              loc, builder.getIndexType(), offset);
-          builder.create<memref::StoreOp>(loc, term, array, ValueRange{pos});
-          builder.create<scf::YieldOp>(loc);
-        });
-    arrays[result.id] = {array, origin};
-    return array;
+    Region *body;
+    Value value;
+    if (result.type.array) {
+      auto op = builder.create<ArrayOfOp>(loc, type(result.type),
+                                          builder.getI32Type(),
+                                          get(range.lower), get(range.upper));
+      arrays[result.id] = {op.getArray(), op.getOrigin()};
+      value = op.getArray();
+      body = &op.getBody();
+    } else {
+      auto op = builder.create<OrderedSumOp>(
+          loc, type(result.type), get(range.lower), get(range.upper));
+      value = op.getSum();
+      body = &op.getBody();
+    }
+    OpBuilder::InsertionGuard guard(builder);
+    auto *entry = builder.createBlock(body);
+    values[range.index.id] = entry->addArgument(builder.getI32Type(), loc);
+    Value term = block(range.body);
+    builder.create<YieldOp>(loc, term);
+    return value;
   }
 
   Value block(const ir::Block &block) {

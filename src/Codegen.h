@@ -6,7 +6,7 @@
 #include <string_view>
 
 namespace sisal {
-// Build verified-type frontend IR into standard MLIR, preserving source
+// Build verified-type frontend IR into the SISAL dialect, preserving source
 // locations.
 mlir::OwningOpRef<mlir::ModuleOp>
 emit(const std::vector<ir::Function> &functions, mlir::MLIRContext &context,

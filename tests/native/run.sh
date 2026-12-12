@@ -11,6 +11,11 @@ cmake -S . -B build/compiler -DMLIR_DIR="$llvm_prefix/lib/cmake/mlir" -DCMAKE_BU
 cmake --build build/compiler --parallel 2
 ctest --test-dir build/compiler --output-on-failure
 
+build/compiler/mlir/sisal-opt --split-input-file --verify-diagnostics tests/mlir/ranges.mlir -o /dev/null
+build/compiler/mlir/sisal-opt --lower-sisal-to-scf tests/mlir/empty-origin.mlir -o "$work/origin.mlir"
+mlir-opt --canonicalize "$work/origin.mlir" -o "$work/origin-folded.mlir"
+FileCheck tests/mlir/empty-origin.mlir --input-file="$work/origin-folded.mlir"
+
 cat examples/dot_product.sis examples/squared_distance.sis tests/native/cases.sis > "$work/cases.sis"
 build/compiler/sisalc --emit-mlir "$work/cases.sis" > "$work/cases.mlir"
 mlir-opt "$work/cases.mlir" --convert-scf-to-cf --convert-arith-to-llvm \

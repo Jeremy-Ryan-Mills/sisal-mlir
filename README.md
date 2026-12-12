@@ -1,6 +1,6 @@
 # SISAL-MLIR
 
-SISAL-MLIR is an experimental C++ compiler for a numerical subset of SISAL 1.2. It emits MLIR for CPU execution. The [dot product](examples/dot_product.sis) compiles to a single loop that multiplies and sums array elements without allocating a temporary array. GPU code generation is a longer-term goal.
+SISAL-MLIR is an experimental C++ compiler for a numerical subset of SISAL 1.2. Its frontend builds the SISAL MLIR dialect in memory, then runs a native lowering pass for CPU execution. The [dot product](examples/dot_product.sis) compiles to a single loop that multiplies and sums array elements without allocating a temporary array. GPU code generation is a longer-term goal.
 
 ## Try it
 
@@ -11,6 +11,7 @@ export PATH="/usr/lib/llvm-18/bin:$PATH"
 cmake -S . -B build/compiler -DMLIR_DIR="$(llvm-config --prefix)/lib/cmake/mlir" -DCMAKE_BUILD_TYPE=Release
 cmake --build build/compiler --parallel 2
 build/compiler/sisalc --check examples/dot_product.sis
+build/compiler/sisalc --emit-sisal examples/dot_product.sis
 build/compiler/sisalc --emit-mlir examples/dot_product.sis
 ```
 
@@ -20,10 +21,10 @@ The [squared-distance example](examples/squared_distance.sis) uses `let` and `re
 
 ## Development
 
-Python 3 runs the CLI tests through CTest. The compiler constructs MLIR in memory using its native C++ API.
+Python 3 runs the CLI tests through CTest. The compiler and standalone `build/compiler/mlir/sisal-opt` share the dialect and lowering library.
 
 ```sh
-clang-format-18 --dry-run --Werror src/*.cpp src/*.h tests/native/host.cpp
+clang-format-18 --dry-run --Werror src/*.cpp src/*.h mlir/*.cpp mlir/*.h tests/native/host.cpp
 ctest --test-dir build/compiler --output-on-failure
 tests/native/run.sh
 ```

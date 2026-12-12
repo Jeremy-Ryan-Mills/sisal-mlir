@@ -1,15 +1,7 @@
-cmake_minimum_required(VERSION 3.20)
-project(SisalMLIR LANGUAGES C CXX)
-
-find_package(MLIR 18.1.3 EXACT REQUIRED CONFIG)
 list(APPEND CMAKE_MODULE_PATH "${MLIR_CMAKE_DIR}" "${LLVM_CMAKE_DIR}")
 include(TableGen)
 include(AddMLIR)
-
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include_directories(SYSTEM ${LLVM_INCLUDE_DIRS} ${MLIR_INCLUDE_DIRS})
-include_directories(${CMAKE_CURRENT_BINARY_DIR})
 
 set(LLVM_TARGET_DEFINITIONS Sisal.td)
 mlir_tablegen(SisalDialect.h.inc -gen-dialect-decls -dialect=sisal)
@@ -18,7 +10,15 @@ mlir_tablegen(SisalOps.h.inc -gen-op-decls)
 mlir_tablegen(SisalOps.cpp.inc -gen-op-defs)
 add_public_tablegen_target(SisalIncGen)
 
-add_executable(sisal-opt sisal-opt.cpp Sisal.cpp LowerToSCF.cpp)
-add_dependencies(sisal-opt SisalIncGen)
-target_link_libraries(sisal-opt PRIVATE MLIROptLib MLIRArithDialect MLIRControlFlowDialect
-                      MLIRFuncDialect MLIRMemRefDialect MLIRSCFDialect)
+add_library(SisalDialect Sisal.cpp LowerToSCF.cpp)
+add_dependencies(SisalDialect SisalIncGen)
+target_include_directories(SisalDialect PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(SisalDialect SYSTEM PUBLIC ${CMAKE_CURRENT_BINARY_DIR}
+                           ${LLVM_INCLUDE_DIRS} ${MLIR_INCLUDE_DIRS})
+target_link_libraries(SisalDialect PUBLIC MLIRArithDialect MLIRControlFlowDialect
+                      MLIRMemRefDialect MLIRSCFDialect MLIRPass)
+target_compile_options(SisalDialect PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+add_executable(sisal-opt sisal-opt.cpp)
+target_link_libraries(sisal-opt PRIVATE SisalDialect MLIROptLib MLIRFuncDialect)
+target_compile_options(sisal-opt PRIVATE -Wall -Wextra -Wpedantic -Werror)

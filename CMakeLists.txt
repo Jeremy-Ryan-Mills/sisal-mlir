@@ -6,9 +6,11 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+add_subdirectory(mlir)
+
 add_executable(sisalc src/main.cpp src/Parser.cpp src/Check.cpp src/Codegen.cpp)
 target_include_directories(sisalc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS} ${MLIR_INCLUDE_DIRS})
-target_link_libraries(sisalc PRIVATE MLIRArithDialect MLIRControlFlowDialect
+target_link_libraries(sisalc PRIVATE SisalDialect MLIRArithDialect MLIRControlFlowDialect
                       MLIRFuncDialect MLIRMemRefDialect MLIRSCFDialect)
 target_compile_options(sisalc PRIVATE -Wall -Wextra -Wpedantic -Werror)
 

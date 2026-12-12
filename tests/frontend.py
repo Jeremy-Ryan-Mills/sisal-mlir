@@ -240,6 +240,29 @@ class FrontendTests(unittest.TestCase):
         self.assertEqual(ir.count("memref.dealloc "), 1)
         self.assertEqual(ir.count("memref.store "), 1)
 
+    def test_sisal_dialect(self):
+        for path, arrays, sums in [
+            ("examples/dot_product.sis", 0, 1),
+            ("examples/squared_distance.sis", 1, 1),
+        ]:
+            with self.subTest(path=path):
+                result = invoke(["--emit-sisal", path])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.count('"sisal.array_of"'), arrays)
+                self.assertEqual(result.stdout.count('"sisal.ordered_sum"'), sums)
+                self.assertEqual(result.stdout.count('"sisal.yield"'), arrays + sums)
+                self.assertNotIn("scf.for", result.stdout)
+                self.assertIn(f'loc("{path}":', result.stdout)
+
+    def test_lowering_runs_in_process(self):
+        result = subprocess.run(
+            [COMPILER, "--emit-mlir", "examples/squared_distance.sis"],
+            env={"PATH": ""}, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("scf.for "), 2)
+        self.assertNotIn('"sisal.', result.stdout)
+
     def test_invalid_module_emits_no_partial_ir(self):
         result = invoke(["--emit-mlir", "-"],
                         "function ok(returns integer) 1 end function\n"

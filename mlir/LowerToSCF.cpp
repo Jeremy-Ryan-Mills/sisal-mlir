@@ -137,4 +137,8 @@ struct LowerToSCFPass : PassWrapper<LowerToSCFPass, OperationPass<ModuleOp>> {
 };
 } // namespace
 
+std::unique_ptr<mlir::Pass> sisal::createLowerToSCFPass() {
+  return std::make_unique<LowerToSCFPass>();
+}
+
 void sisal::registerLowerToSCFPass() { PassRegistration<LowerToSCFPass>(); }

@@ -18,7 +18,7 @@ mlir_tablegen(SisalOps.h.inc -gen-op-decls)
 mlir_tablegen(SisalOps.cpp.inc -gen-op-defs)
 add_public_tablegen_target(SisalIncGen)
 
-add_executable(sisal-opt sisal-opt.cpp Sisal.cpp)
+add_executable(sisal-opt sisal-opt.cpp Sisal.cpp LowerToSCF.cpp)
 add_dependencies(sisal-opt SisalIncGen)
 target_link_libraries(sisal-opt PRIVATE MLIROptLib MLIRArithDialect MLIRControlFlowDialect
                       MLIRFuncDialect MLIRMemRefDialect MLIRSCFDialect)

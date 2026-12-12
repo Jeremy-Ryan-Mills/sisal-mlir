@@ -8,3 +8,7 @@
 #include "SisalDialect.h.inc"
 #define GET_OP_CLASSES
 #include "SisalOps.h.inc"
+
+namespace sisal {
+void registerLowerToSCFPass();
+}

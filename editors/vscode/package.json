@@ -1,0 +1,45 @@
+{
+  "name": "sisal-syntax",
+  "displayName": "SISAL Syntax",
+  "description": "Syntax highlighting for the SISAL programming language.",
+  "publisher": "sisal-mlir",
+  "version": "0.1.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Jeremy-Ryan-Mills/sisal-mlir.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "sisal",
+        "aliases": ["SISAL", "sisal"],
+        "extensions": [".sis", ".sisal"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "sisal",
+        "scopeName": "source.sisal",
+        "path": "./syntaxes/sisal.tmLanguage.json"
+      }
+    ]
+  },
+  "files": [
+    "language-configuration.json",
+    "syntaxes/sisal.tmLanguage.json"
+  ],
+  "scripts": {
+    "test": "node --test test/highlighting.test.cjs"
+  },
+  "devDependencies": {
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.4.1"
+  }
+}

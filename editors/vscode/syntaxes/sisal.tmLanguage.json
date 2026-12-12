@@ -1,0 +1,79 @@
+{
+  "name": "SISAL",
+  "scopeName": "source.sisal",
+  "patterns": [
+    { "include": "#comment" },
+    {
+      "name": "string.quoted.double.sisal",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [{ "include": "#escape" }]
+    },
+    {
+      "name": "string.quoted.single.sisal",
+      "begin": "'",
+      "end": "'|$",
+      "patterns": [{ "include": "#escape" }]
+    },
+    {
+      "begin": "(?i:\\bend\\b)",
+      "beginCaptures": { "0": { "name": "keyword.control.sisal" } },
+      "end": "(?i:\\b(function|for|if|let|tagcase)\\b)|(?=[^\\s%])",
+      "endCaptures": { "1": { "name": "keyword.control.sisal" } },
+      "patterns": [{ "include": "#comment" }]
+    },
+    {
+      "begin": "(?i:\\bfunction\\b)",
+      "beginCaptures": { "0": { "name": "storage.type.function.sisal" } },
+      "end": "([A-Za-z][A-Za-z0-9_]*)|(?=[^\\s%])",
+      "endCaptures": { "1": { "name": "entity.name.function.sisal" } },
+      "patterns": [{ "include": "#comment" }]
+    },
+    {
+      "begin": "(?i:\\btype\\b)",
+      "beginCaptures": { "0": { "name": "storage.type.sisal" } },
+      "end": "([A-Za-z][A-Za-z0-9_]*)|(?=[^\\s%])",
+      "endCaptures": { "1": { "name": "entity.name.type.sisal" } },
+      "patterns": [{ "include": "#comment" }]
+    },
+    {
+      "name": "storage.type.sisal",
+      "match": "(?i:\\b(array|boolean|character|double_real|integer|null|real|record|stream|union)\\b)"
+    },
+    {
+      "name": "constant.language.sisal",
+      "match": "(?i:\\b(error|false|nil|true)\\b)"
+    },
+    {
+      "name": "keyword.operator.word.sisal",
+      "match": "(?i:\\b(catenate|cross|dot|greatest|is|least|product|replace|sum)\\b)"
+    },
+    {
+      "name": "keyword.control.sisal",
+      "match": "(?i:\\b(at|define|else|elseif|for|forward|global|if|in|initial|left|let|of|old|otherwise|repeat|returns|right|tag|tagcase|then|tree|unless|until|value|when|while)\\b)"
+    },
+    {
+      "name": "constant.numeric.sisal",
+      "match": "\\b[0-9]+(?:\\.[0-9]*)?(?:[EeDd][+-]?[0-9]+)?(?![A-Za-z0-9_])"
+    },
+    {
+      "name": "keyword.operator.sisal",
+      "match": ":=|~=|<=|>=|\\|\\||[-+*/<>=&|~]"
+    },
+    {
+      "name": "entity.name.function.call.sisal",
+      "match": "\\b[A-Za-z][A-Za-z0-9_]*(?=[ \\t]*\\()"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.percentage.sisal",
+      "match": "(%).*$",
+      "captures": { "1": { "name": "punctuation.definition.comment.sisal" } }
+    },
+    "escape": {
+      "name": "constant.character.escape.sisal",
+      "match": "\\\\(?:[0-7]{3}|[^\\r\\n])"
+    }
+  }
+}

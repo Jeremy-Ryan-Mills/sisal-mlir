@@ -3,3 +3,5 @@
 /compile_commands.json
 /bench/results/
 /target/
+/editors/vscode/node_modules/
+/editors/vscode/*.vsix

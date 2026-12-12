@@ -10,6 +10,20 @@ The current subset supports type aliases in declaration order, single-result fun
 
 Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` before committing a compiler change.
 
+### VS Code highlighting
+
+The extension in `editors/vscode` recognizes `.sis` and `.sisal`. It highlights SISAL 1.2 syntax, including constructs beyond the compiler's current subset. To try it from the repository root, run `code --new-window --extensionDevelopmentPath="$PWD/editors/vscode" examples/dot_product.sis`.
+
+Build and install the VSIX locally with Node.js 22 or newer.
+
+```sh
+cd editors/vscode
+npx --yes @vscode/vsce@4.1.1 package --no-dependencies --skip-license
+code --install-extension sisal-syntax-0.1.0.vsix
+```
+
+Run `npm ci && npm test` in the extension directory to check the grammar with VS Code’s TextMate tokenizer.
+
 ## CPU baseline
 
 Run `cargo run --locked -- --emit-mlir examples/dot_product.sis` to emit a module for MLIR 18.1.3. The driver uses standard MLIR dialects directly. Each array parameter becomes a contiguous rank-one memref and a separate i32 logical lower bound. The native C wrapper takes a pointer to each memref descriptor followed by its origin. Scalar parameters and results pass by value. SISAL uses `dot` as a loop-generator keyword, hence the function name. The initial subset needs type aliases, integer and real scalars, rank-one arrays, single-assignment bindings, indexing, an inclusive integer range, and `value of sum`. [SISAL loop generators](https://kestrel.nmt.edu/~raymond/software/sisal/tutorial/10.More.loops.html)

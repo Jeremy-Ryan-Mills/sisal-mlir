@@ -59,6 +59,37 @@ fn checks_nested_scopes_and_case_insensitive_names() {
 }
 
 #[test]
+fn checks_let_bindings_in_definition_order() {
+    check(
+        "function f(a: array [integer] returns integer)
+             let b := a; x := b[1];
+             in (let x := 2 in x end let) + x end let
+           end function",
+    );
+    for (body, diagnostic) in [
+        (
+            "let y := 1; Y := 2 in y end let",
+            "duplicate definition of 'y'",
+        ),
+        (
+            "let y := x; x := 3 in y end let",
+            "'x' used before its definition",
+        ),
+        (
+            "let x := x + 1 in x end let",
+            "'x' used before its definition",
+        ),
+        ("(let y := x in y end let) + y", "unknown value 'y'"),
+        ("let in x end let", "unexpected 'in'"),
+    ] {
+        reject(
+            &format!("function f(x: integer returns integer) {body} end function"),
+            diagnostic,
+        );
+    }
+}
+
+#[test]
 fn checks_scalar_literals_and_boundaries() {
     check(
         "function f(returns integer) -2147483648 + 2147483647 end function
@@ -179,6 +210,39 @@ fn emits_structured_ir_with_source_locations() {
     assert!(ir.contains("memref.load"));
     assert!(ir.contains("loc(\"examples/dot_product.sis\":5:14)"));
     assert!(!ir.contains("memref.alloc"));
+}
+
+#[test]
+fn squared_distance_materializes_one_temporary_between_two_loops() {
+    let out = invoke(&["--emit-mlir", "examples/squared_distance.sis"], "");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ir = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(ir.matches("scf.for ").count(), 2);
+    assert_eq!(ir.matches("memref.alloc(").count(), 1);
+    assert_eq!(ir.matches("memref.dealloc ").count(), 1);
+    assert_eq!(ir.matches("memref.store ").count(), 1);
+}
+
+#[test]
+fn array_construction_preserves_rank_and_result_restrictions() {
+    reject(
+        "function f(a: array [real] returns real)
+              let b := for i in 1, 2 returns array of a end for in 0. end let
+            end function",
+        "array of requires a scalar element",
+    );
+    reject(
+        "function f(returns array [integer]) for i in 1, 2 returns array of i end for end function",
+        "this subset supports scalar function results",
+    );
+    reject(
+        "function f(returns integer) for i in 1, 2 returns array of i end for end function",
+        "function result requires integer, found array [integer]",
+    );
 }
 
 #[test]

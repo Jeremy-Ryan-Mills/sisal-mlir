@@ -54,13 +54,23 @@ pub(crate) enum ExprKind<'a> {
     Variable(Name<'a>),
     Index(Name<'a>, Box<Expr<'a>>),
     Binary(Box<Expr<'a>>, Operator, Box<Expr<'a>>),
-    Sum(Box<Sum<'a>>),
+    Let {
+        bindings: Vec<(Name<'a>, Expr<'a>)>,
+        body: Box<Expr<'a>>,
+    },
+    For(Box<ForExpr<'a>>),
 }
 
-pub(crate) struct Sum<'a> {
+pub(crate) enum LoopReturn {
+    Sum,
+    Array,
+}
+
+pub(crate) struct ForExpr<'a> {
     pub index: Name<'a>,
     pub lower: Expr<'a>,
     pub upper: Expr<'a>,
     pub bindings: Vec<(Name<'a>, Expr<'a>)>,
+    pub returns: LoopReturn,
     pub term: Expr<'a>,
 }

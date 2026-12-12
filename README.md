@@ -13,6 +13,8 @@ cargo run --locked -- --emit-mlir examples/dot_product.sis
 
 The compiler supports `integer` (i32), `real` (f32), type aliases, rank-one arrays with explicit lower bounds, and inclusive loops with `value of sum`. The CPU backend sums in source order. Out-of-bounds reads and integer overflow abort the native call.
 
+The [squared-distance example](examples/squared_distance.sis) uses `let` and `returns array of` to build a temporary array of differences, then sums their squares in a second loop. Nonempty arrays inherit the range’s lower bound. Functions currently return scalars.
+
 ## Development
 
 ```sh

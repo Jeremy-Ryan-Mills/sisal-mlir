@@ -1,7 +1,7 @@
 //! Textual MLIR for the ordered CPU baseline. A rank-one array travels as a
 //! memref plus its logical lower bound, including across local bindings.
 use crate::ast::{Operator, Scalar};
-use crate::ir::{Block, Function, Instruction, Operation, Type, Value};
+use crate::ir::{Block, Function, Instruction, Operation, RangeLoop, Type, Value};
 use std::fmt::{self, Write};
 use std::path::Path;
 
@@ -84,6 +84,17 @@ impl Writer {
         for instruction in &block.instructions {
             self.instruction(instruction);
         }
+        // Functions and loop bodies return scalars. Each array created here
+        // and its aliases have therefore had their last use in this block.
+        for instruction in &block.instructions {
+            if matches!(instruction.operation, Operation::ArrayOf(_)) {
+                let array = instruction.result;
+                self.line(format_args!(
+                    "memref.dealloc {array} : memref<?x{}>",
+                    element(array)
+                ));
+            }
+        }
     }
 
     fn instruction(&mut self, inst: &Instruction) {
@@ -135,14 +146,8 @@ impl Writer {
                     "{result} = memref.load {array}[{result}_pos] : memref<?x{ty}> {loc}"
                 ));
             }
-            Operation::Sum {
-                index,
-                lower,
-                upper,
-                body,
-            } => {
-                self.sum(result, *index, *lower, *upper, body, &loc);
-            }
+            Operation::Sum(range) => self.sum(result, range, &loc),
+            Operation::ArrayOf(range) => self.array_of(result, range, &loc),
         }
     }
 
@@ -185,37 +190,106 @@ impl Writer {
         ));
     }
 
-    fn sum(
-        &mut self,
-        dest: Value,
-        index: Value,
-        lower: Value,
-        upper: Value,
-        body: &Block,
-        loc: &str,
-    ) {
-        let ty = element(dest);
-        let float = dest.ty == Type::Scalar(Scalar::Real);
-        let zero = if float { "0.0" } else { "0" };
+    fn range_bounds(&mut self, dest: Value, range: &RangeLoop) {
         // Widen before converting SISAL's inclusive upper bound to SCF's exclusive bound.
-        self.line(format_args!("{dest}_lo = arith.extsi {lower} : i32 to i64"));
-        self.line(format_args!("{dest}_hi = arith.extsi {upper} : i32 to i64"));
+        self.line(format_args!(
+            "{dest}_lo = arith.extsi {} : i32 to i64",
+            range.lower
+        ));
+        self.line(format_args!(
+            "{dest}_hi = arith.extsi {} : i32 to i64",
+            range.upper
+        ));
         self.line(format_args!("{dest}_one = arith.constant 1 : i64"));
         self.line(format_args!(
             "{dest}_end = arith.addi {dest}_hi, {dest}_one : i64"
         ));
+    }
+
+    fn range_body(&mut self, dest: Value, range: &RangeLoop) {
+        self.line(format_args!(
+            "{} = arith.trunci {dest}_iv : i64 to i32",
+            range.index
+        ));
+        self.block(&range.body);
+    }
+
+    fn array_of(&mut self, dest: Value, range: &RangeLoop, loc: &str) {
+        let ty = element(dest);
+        self.range_bounds(dest, range);
+        self.line(format_args!(
+            "{dest}_nonempty = arith.cmpi slt, {dest}_lo, {dest}_end : i64"
+        ));
+        self.line(format_args!(
+            "{dest}_span = arith.subi {dest}_end, {dest}_lo : i64"
+        ));
+        self.line(format_args!("{dest}_zero = arith.constant 0 : i64"));
+        self.line(format_args!(
+            "{dest}_count = arith.select {dest}_nonempty, {dest}_span, {dest}_zero : i64"
+        ));
+        self.line(format_args!(
+            "{dest}_len = arith.index_cast {dest}_count : i64 to index"
+        ));
+        // An empty SISAL array has bounds [1, 0].
+        self.line(format_args!(
+            "{dest}_base = arith.select {dest}_nonempty, {dest}_lo, {dest}_one : i64"
+        ));
+        self.line(format_args!(
+            "{dest}_origin = arith.trunci {dest}_base : i64 to i32"
+        ));
+        self.line(format_args!(
+            "{dest} = memref.alloc({dest}_len) : memref<?x{ty}> {loc}"
+        ));
+        // The native allocator may return null for a zero-length allocation.
+        self.line(format_args!(
+            "{dest}_ptr = memref.extract_aligned_pointer_as_index {dest} : memref<?x{ty}> -> index"
+        ));
+        self.line(format_args!("{dest}_null = arith.constant 0 : index"));
+        self.line(format_args!(
+            "{dest}_allocated = arith.cmpi ne, {dest}_ptr, {dest}_null : index"
+        ));
+        self.line(format_args!(
+            "{dest}_empty = arith.cmpi eq, {dest}_count, {dest}_zero : i64"
+        ));
+        self.line(format_args!(
+            "{dest}_ok = arith.ori {dest}_allocated, {dest}_empty : i1"
+        ));
+        self.line(format_args!(
+            "cf.assert {dest}_ok, \"array allocation failed\" {loc}"
+        ));
+        self.line(format_args!(
+            "scf.for {dest}_iv = {dest}_lo to {dest}_end step {dest}_one : i64 {{"
+        ));
+        self.depth += 1;
+        self.range_body(dest, range);
+        self.line(format_args!(
+            "{dest}_off = arith.subi {dest}_iv, {dest}_lo : i64"
+        ));
+        self.line(format_args!(
+            "{dest}_pos = arith.index_cast {dest}_off : i64 to index"
+        ));
+        self.line(format_args!(
+            "memref.store {}, {dest}[{dest}_pos] : memref<?x{ty}> {loc}",
+            range.body.result
+        ));
+        self.depth -= 1;
+        self.line(format_args!("}} {loc}"));
+    }
+
+    fn sum(&mut self, dest: Value, range: &RangeLoop, loc: &str) {
+        let ty = element(dest);
+        let float = dest.ty == Type::Scalar(Scalar::Real);
+        let zero = if float { "0.0" } else { "0" };
+        self.range_bounds(dest, range);
         self.line(format_args!("{dest}_zero = arith.constant {zero} : {ty}"));
         self.line(format_args!("{dest} = scf.for {dest}_iv = {dest}_lo to {dest}_end step {dest}_one iter_args({dest}_acc = {dest}_zero) -> ({ty}) : i64 {{"));
         self.depth += 1;
-        self.line(format_args!(
-            "{index} = arith.trunci {dest}_iv : i64 to i32"
-        ));
-        self.block(body);
+        self.range_body(dest, range);
         self.arithmetic(
             format_args!("{dest}_next"),
             Operator::Add,
             format_args!("{dest}_acc"),
-            body.result,
+            range.body.result,
             loc,
         );
         if float {
@@ -225,7 +299,7 @@ impl Writer {
             ));
             self.line(format_args!(
                 "{dest}_term = arith.select {dest}_first, {}, {dest}_next : {ty}",
-                body.result
+                range.body.result
             ));
             self.line(format_args!("scf.yield {dest}_term : {ty}"));
         } else {

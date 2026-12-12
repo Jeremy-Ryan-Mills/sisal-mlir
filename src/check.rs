@@ -1,4 +1,6 @@
-use crate::ast::{Expr, ExprKind, Function, Name, Operator, Program, Scalar, TypeSpec};
+use crate::ast::{
+    Expr, ExprKind, ForExpr, Function, LoopReturn, Name, Operator, Program, Scalar, TypeSpec,
+};
 use crate::diagnostic::Diagnostic;
 use crate::ir::{self, Block, Instruction, Operation, Type, Value};
 use std::collections::{HashMap, HashSet, hash_map::Entry};
@@ -71,7 +73,7 @@ fn check_function<'a>(
                 id: parameters.len(),
                 ty,
             };
-            declare(&mut params, *name, value)?;
+            declare(&mut params, *name, Some(value))?;
             parameters.push(value);
         }
     }
@@ -100,7 +102,7 @@ fn check_function<'a>(
 
 struct Checker<'a> {
     next_id: usize,
-    scopes: Vec<Names<'a, Value>>,
+    scopes: Vec<Names<'a, Option<Value>>>,
 }
 
 impl<'a> Checker<'a> {
@@ -114,12 +116,18 @@ impl<'a> Checker<'a> {
     }
 
     fn lookup(&self, name: Name<'_>) -> Result<Value, Diagnostic> {
-        self.scopes
+        let binding = self
+            .scopes
             .iter()
             .rev()
             .find_map(|scope| scope.get(name.text))
-            .copied()
-            .ok_or_else(|| Diagnostic::new(name.start, format!("unknown value '{}'", name.text)))
+            .ok_or_else(|| Diagnostic::new(name.start, format!("unknown value '{}'", name.text)))?;
+        binding.ok_or_else(|| {
+            Diagnostic::new(
+                name.start,
+                format!("'{}' used before its definition", name.text),
+            )
+        })
     }
 
     fn expect(
@@ -138,6 +146,49 @@ impl<'a> Checker<'a> {
                 format!("{context} requires {expected}, found {}", value.ty),
             ))
         }
+    }
+
+    fn range_loop(
+        &mut self,
+        expr: &ForExpr<'a>,
+        block: &mut Vec<Instruction>,
+    ) -> Result<(Type, Operation), Diagnostic> {
+        let lower = self.expect(&expr.lower, block, INTEGER, "lower bound")?;
+        let upper = self.expect(&expr.upper, block, INTEGER, "upper bound")?;
+        let index = self.value(INTEGER);
+        self.scopes
+            .push(HashMap::from([(expr.index.text, Some(index))]));
+        let mut instructions = Vec::new();
+        for (name, binding) in &expr.bindings {
+            let value = self.expression(binding, &mut instructions)?;
+            declare(
+                self.scopes.last_mut().expect("loop scope"),
+                *name,
+                Some(value),
+            )?;
+        }
+        let term = self.expression(&expr.term, &mut instructions)?;
+        self.scopes.pop();
+        let Type::Scalar(element) = term.ty else {
+            let message = match expr.returns {
+                LoopReturn::Sum => "sum requires a scalar term",
+                LoopReturn::Array => "array of requires a scalar element in this rank-one subset",
+            };
+            return Err(Diagnostic::new(expr.term.start, message));
+        };
+        let range = ir::RangeLoop {
+            index,
+            lower,
+            upper,
+            body: Block {
+                instructions,
+                result: term,
+            },
+        };
+        Ok(match expr.returns {
+            LoopReturn::Sum => (term.ty, Operation::Sum(range)),
+            LoopReturn::Array => (Type::Array(element), Operation::ArrayOf(range)),
+        })
     }
 
     fn expression(
@@ -209,37 +260,26 @@ impl<'a> Checker<'a> {
                 let rhs = self.expect(right, block, lhs.ty, operator)?;
                 (lhs.ty, Operation::Binary(*op, lhs, rhs))
             }
-            ExprKind::Sum(sum) => {
-                let lower = self.expect(&sum.lower, block, INTEGER, "lower bound")?;
-                let upper = self.expect(&sum.upper, block, INTEGER, "upper bound")?;
-                let index = self.value(INTEGER);
-                self.scopes.push(HashMap::from([(sum.index.text, index)]));
-                let mut instructions = Vec::new();
-                for (name, expr) in &sum.bindings {
-                    let value = self.expression(expr, &mut instructions)?;
-                    declare(self.scopes.last_mut().expect("loop scope"), *name, value)?;
+            ExprKind::Let { bindings, body } => {
+                // A let name shadows its outer binding throughout the block,
+                // including its own initializer and preceding definitions.
+                let mut locals = Names::new();
+                for (name, _) in bindings {
+                    declare(&mut locals, *name, None)?;
                 }
-                let term = self.expression(&sum.term, &mut instructions)?;
+                self.scopes.push(locals);
+                for (name, expr) in bindings {
+                    let value = self.expression(expr, block)?;
+                    self.scopes
+                        .last_mut()
+                        .expect("let scope")
+                        .insert(name.text, Some(value));
+                }
+                let result = self.expression(body, block);
                 self.scopes.pop();
-                if let Type::Array(_) = term.ty {
-                    return Err(Diagnostic::new(
-                        sum.term.start,
-                        "sum requires a scalar term",
-                    ));
-                }
-                (
-                    term.ty,
-                    Operation::Sum {
-                        index,
-                        lower,
-                        upper,
-                        body: Block {
-                            instructions,
-                            result: term,
-                        },
-                    },
-                )
+                return result;
             }
+            ExprKind::For(expr) => self.range_loop(expr, block)?,
         };
         let result = self.value(ty);
         block.push(Instruction {

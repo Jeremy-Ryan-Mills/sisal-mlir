@@ -16,7 +16,7 @@ target_include_directories(SisalDialect PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(SisalDialect SYSTEM PUBLIC ${CMAKE_CURRENT_BINARY_DIR}
                            ${LLVM_INCLUDE_DIRS} ${MLIR_INCLUDE_DIRS})
 target_link_libraries(SisalDialect PUBLIC MLIRArithDialect MLIRControlFlowDialect
-                      MLIRMemRefDialect MLIRSCFDialect MLIRPass)
+                      MLIRMemRefDialect MLIRSCFDialect MLIRPass MLIRTransformUtils)
 target_compile_options(SisalDialect PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 add_executable(sisal-opt sisal-opt.cpp)

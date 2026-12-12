@@ -1,5 +1,6 @@
 #include "Sisal.h"
 #include "mlir/IR/Builders.h"
+#include "mlir/Transforms/InliningUtils.h"
 
 using namespace mlir;
 
@@ -7,7 +8,28 @@ using namespace mlir;
 #define GET_OP_CLASSES
 #include "SisalOps.cpp.inc"
 
+namespace {
+struct SisalInlinerInterface : DialectInlinerInterface {
+  using DialectInlinerInterface::DialectInlinerInterface;
+
+  bool isLegalToInline(Region *dest, Region *source, bool,
+                       IRMapping &) const override {
+    // Range bodies are single-block regions. Inline at the call site so checked
+    // reads and allocations retain their original execution order and scope.
+    return isa<sisal::ArrayOfOp, sisal::OrderedSumOp>(dest->getParentOp()) &&
+           llvm::hasSingleElement(*source);
+  }
+
+  bool isLegalToInline(Operation *op, Region *, bool,
+                       IRMapping &) const override {
+    return isa<sisal::ArrayOfOp, sisal::OrderedSumOp, sisal::LoadOp,
+               sisal::YieldOp>(op);
+  }
+};
+} // namespace
+
 void sisal::SisalDialect::initialize() {
+  addInterfaces<SisalInlinerInterface>();
   addOperations<
 #define GET_OP_LIST
 #include "SisalOps.cpp.inc"

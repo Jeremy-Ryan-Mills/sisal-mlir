@@ -6,11 +6,13 @@
 #include "Sisal.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
+#include "mlir/Dialect/Func/Extensions/InlinerExtension.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/Verifier.h"
 #include "mlir/Pass/PassManager.h"
+#include "mlir/Transforms/Passes.h"
 #include "llvm/Config/llvm-config.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
@@ -61,7 +63,9 @@ int run(int argc, char **argv) {
     auto functions = sisal::check(sisal::parse(source));
     if (mode == "--check")
       return 0;
-    mlir::MLIRContext context;
+    mlir::DialectRegistry registry;
+    mlir::func::registerInlinerExtension(registry);
+    mlir::MLIRContext context(registry);
     context.loadDialect<sisal::SisalDialect, mlir::arith::ArithDialect,
                         mlir::cf::ControlFlowDialect, mlir::func::FuncDialect,
                         mlir::memref::MemRefDialect, mlir::scf::SCFDialect>();
@@ -70,8 +74,10 @@ int run(int argc, char **argv) {
       return 1;
     if (optimize || mode != "--emit-sisal") {
       mlir::PassManager passes(&context);
-      if (optimize)
+      if (optimize) {
+        passes.addPass(mlir::createInlinerPass());
         passes.addPass(sisal::createFuseArrayReductionPass());
+      }
       if (mode != "--emit-sisal")
         passes.addPass(sisal::createLowerToSCFPass());
       if (mlir::failed(passes.run(*module)))

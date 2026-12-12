@@ -354,6 +354,29 @@ class FrontendTests(unittest.TestCase):
         result = invoke(["-O0", "--emit-mlir", "examples/squared_distance.sis"])
         self.assertEqual(result.stdout.count("scf.for "), 2)
 
+    def test_helper_inlining(self):
+        for optimization, loops, arrays, calls in [("-O0", 2, 1, 2), ("-O1", 1, 0, 0)]:
+            with self.subTest(optimization=optimization):
+                result = invoke([optimization, "--emit-mlir", "examples/squared_distance_helpers.sis"])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.count("scf.for "), loops)
+                self.assertEqual(result.stdout.count("memref.alloc("), arrays)
+                self.assertEqual(result.stdout.count("call @sisal_"), calls)
+                # Public helpers remain callable from native code after inlining.
+                self.assertIn("func.func @sisal_difference", result.stdout)
+                self.assertIn("func.func @sisal_square", result.stdout)
+                self.assertIn('loc("examples/squared_distance_helpers.sis":2:5)', result.stdout)
+
+    def test_inlined_trap_blocks_fusion(self):
+        source = ("function checked(x:integer returns integer) 2147483647+x end function "
+                  "function f(a:array [real];n:integer returns real) "
+                  "let b:=for i in 1,n returns array of a[i] end for "
+                  "in for i in 1,n x:=checked(i) returns value of sum b[i] end for end let end function")
+        result = invoke(["-O1", "--emit-sisal", "-"], source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("call @sisal_checked", result.stdout)
+        self.assertEqual(result.stdout.count('"sisal.array_of"'), 1)
+
     def test_fusion_eligibility(self):
         def program(body, element="real"):
             return (f"function f(a: array [{element}]; lo, hi: integer returns {element}) "

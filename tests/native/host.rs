@@ -25,6 +25,7 @@ unsafe extern "C" {
     fn _mlir_ciface_sisal_nested(n: i32) -> i32;
     fn _mlir_ciface_sisal_arithmetic(a: i32, b: i32) -> i32;
     fn _mlir_ciface_sisal_constant() -> f32;
+    fn _mlir_ciface_sisal_scoped(x: i32) -> i32;
 }
 
 fn dot(a: &[f32], a_lo: i32, b: &[f32], b_lo: i32, n: i32) -> f32 {
@@ -69,6 +70,7 @@ fn main() {
                 assert_eq!(_mlir_ciface_sisal_nested(2), 54);
                 assert_eq!(_mlir_ciface_sisal_arithmetic(3, 4), -4);
                 assert_eq!(_mlir_ciface_sisal_constant(), -12.5);
+                assert_eq!(_mlir_ciface_sisal_scoped(7), 8);
             }
         }
     }

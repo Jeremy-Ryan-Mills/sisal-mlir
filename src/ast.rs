@@ -54,6 +54,10 @@ pub(crate) enum ExprKind<'a> {
     Variable(Name<'a>),
     Index(Name<'a>, Box<Expr<'a>>),
     Binary(Box<Expr<'a>>, Operator, Box<Expr<'a>>),
+    Let {
+        bindings: Vec<(Name<'a>, Expr<'a>)>,
+        body: Box<Expr<'a>>,
+    },
     Sum(Box<Sum<'a>>),
 }
 

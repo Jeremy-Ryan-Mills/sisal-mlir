@@ -71,7 +71,7 @@ fn check_function<'a>(
                 id: parameters.len(),
                 ty,
             };
-            declare(&mut params, *name, value)?;
+            declare(&mut params, *name, Some(value))?;
             parameters.push(value);
         }
     }
@@ -100,7 +100,7 @@ fn check_function<'a>(
 
 struct Checker<'a> {
     next_id: usize,
-    scopes: Vec<Names<'a, Value>>,
+    scopes: Vec<Names<'a, Option<Value>>>,
 }
 
 impl<'a> Checker<'a> {
@@ -114,12 +114,18 @@ impl<'a> Checker<'a> {
     }
 
     fn lookup(&self, name: Name<'_>) -> Result<Value, Diagnostic> {
-        self.scopes
+        let binding = self
+            .scopes
             .iter()
             .rev()
             .find_map(|scope| scope.get(name.text))
-            .copied()
-            .ok_or_else(|| Diagnostic::new(name.start, format!("unknown value '{}'", name.text)))
+            .ok_or_else(|| Diagnostic::new(name.start, format!("unknown value '{}'", name.text)))?;
+        binding.ok_or_else(|| {
+            Diagnostic::new(
+                name.start,
+                format!("'{}' used before its definition", name.text),
+            )
+        })
     }
 
     fn expect(
@@ -209,15 +215,39 @@ impl<'a> Checker<'a> {
                 let rhs = self.expect(right, block, lhs.ty, operator)?;
                 (lhs.ty, Operation::Binary(*op, lhs, rhs))
             }
+            ExprKind::Let { bindings, body } => {
+                // A let name shadows its outer binding throughout the block,
+                // including its own initializer and preceding definitions.
+                let mut locals = Names::new();
+                for (name, _) in bindings {
+                    declare(&mut locals, *name, None)?;
+                }
+                self.scopes.push(locals);
+                for (name, expr) in bindings {
+                    let value = self.expression(expr, block)?;
+                    self.scopes
+                        .last_mut()
+                        .expect("let scope")
+                        .insert(name.text, Some(value));
+                }
+                let result = self.expression(body, block);
+                self.scopes.pop();
+                return result;
+            }
             ExprKind::Sum(sum) => {
                 let lower = self.expect(&sum.lower, block, INTEGER, "lower bound")?;
                 let upper = self.expect(&sum.upper, block, INTEGER, "upper bound")?;
                 let index = self.value(INTEGER);
-                self.scopes.push(HashMap::from([(sum.index.text, index)]));
+                self.scopes
+                    .push(HashMap::from([(sum.index.text, Some(index))]));
                 let mut instructions = Vec::new();
                 for (name, expr) in &sum.bindings {
                     let value = self.expression(expr, &mut instructions)?;
-                    declare(self.scopes.last_mut().expect("loop scope"), *name, value)?;
+                    declare(
+                        self.scopes.last_mut().expect("loop scope"),
+                        *name,
+                        Some(value),
+                    )?;
                 }
                 let term = self.expression(&sum.term, &mut instructions)?;
                 self.scopes.pop();

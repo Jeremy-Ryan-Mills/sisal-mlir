@@ -16,3 +16,10 @@ end function
 function constant(returns real)
     -1.25e1
 end function
+
+function scoped(x : integer returns integer)
+    let
+        y := x * 2;
+        z := let x := 1 in x + y end let
+    in z - x end let
+end function

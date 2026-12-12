@@ -36,16 +36,19 @@ Atom: Expr<'input> = {
     <start:@L> <negative:"-"?> <number:Number> => Expr {
         start, kind: ExprKind::Number { digits: number.0, scalar: number.1, negative: negative.is_some() },
     },
+    <start:@L> "let" <bindings:NonEmptyBindings> "in" <body:Expr> "end" "let" =>
+        Expr { start, kind: ExprKind::Let { bindings, body: Box::new(body) } },
     <at:@L> "for" <index:Name> "in" <lower:Expr> "," <upper:Expr> <bindings:Bindings>
     "returns" "value" "of" "sum" <term:Expr> "end" "for" =>
         Expr { start: at, kind: ExprKind::Sum(Box::new(Sum { index, lower, upper, bindings, term })) },
 };
 Number: (&'input str, Scalar) = { <INTEGER> => (<>, Scalar::Integer), <REAL> => (<>, Scalar::Real) };
 Binding: (Name<'input>, Expr<'input>) = <Name> ":=" <Expr>;
-Bindings: Vec<(Name<'input>, Expr<'input>)> = <mut items:(<Binding> ";")*> <last:Binding?> => {
-    items.extend(last);
-    items
-};
+Bindings: Vec<(Name<'input>, Expr<'input>)> = <NonEmptyBindings?> => <>.unwrap_or_default();
+NonEmptyBindings: Vec<(Name<'input>, Expr<'input>)> =
+    <first:Binding> <rest:(";" <Binding>)*> ";"? => {
+        std::iter::once(first).chain(rest).collect()
+    };
 Name: Name<'input> = <start:@L> <text:IDENT> =>? {
     if text.len() > 31 {
         Err(ParseError::User { error: Diagnostic::new(start, "this subset supports identifiers up to 31 characters") })
@@ -60,7 +63,7 @@ match {
     r"[0-9]+(\.[0-9]*([e][+-]?[0-9]+)?|[e][+-]?[0-9]+)" => REAL,
     r"[0-9]+" => INTEGER,
     _,
-    r"at|boolean|catenate|character|cross|define|dot|double_real|else|elseif|error|false|forward|global|greatest|if|initial|is|least|left|let|nil|null|old|otherwise|product|record|repeat|replace|right|stream|tag|tagcase|then|tree|true|union|unless|until|when|while" => RESERVED,
+    r"at|boolean|catenate|character|cross|define|dot|double_real|else|elseif|error|false|forward|global|greatest|if|initial|is|least|left|nil|null|old|otherwise|product|record|repeat|replace|right|stream|tag|tagcase|then|tree|true|union|unless|until|when|while" => RESERVED,
 } else {
     r"[a-z][a-z0-9_]*" => IDENT,
 }

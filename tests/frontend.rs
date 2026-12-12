@@ -59,6 +59,37 @@ fn checks_nested_scopes_and_case_insensitive_names() {
 }
 
 #[test]
+fn checks_let_bindings_in_definition_order() {
+    check(
+        "function f(a: array [integer] returns integer)
+             let b := a; x := b[1];
+             in (let x := 2 in x end let) + x end let
+           end function",
+    );
+    for (body, diagnostic) in [
+        (
+            "let y := 1; Y := 2 in y end let",
+            "duplicate definition of 'y'",
+        ),
+        (
+            "let y := x; x := 3 in y end let",
+            "'x' used before its definition",
+        ),
+        (
+            "let x := x + 1 in x end let",
+            "'x' used before its definition",
+        ),
+        ("(let y := x in y end let) + y", "unknown value 'y'"),
+        ("let in x end let", "unexpected 'in'"),
+    ] {
+        reject(
+            &format!("function f(x: integer returns integer) {body} end function"),
+            diagnostic,
+        );
+    }
+}
+
+#[test]
 fn checks_scalar_literals_and_boundaries() {
     check(
         "function f(returns integer) -2147483648 + 2147483647 end function

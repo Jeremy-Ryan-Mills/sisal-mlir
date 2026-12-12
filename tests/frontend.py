@@ -212,7 +212,7 @@ class FrontendTests(unittest.TestCase):
 
     def test_cli(self):
         self.assertEqual(invoke(["--help"]).returncode, 0)
-        for args in [[], ["--check"], ["--unknown", "-"], ["--check", "-", "extra"]]:
+        for args in [[], ["--check"], ["--unknown", "-"], ["--check", "-", "extra"], ["-O2", "--check", "-"], ["-O1"]]:
             self.assertNotEqual(invoke(args).returncode, 0)
         missing = invoke(["--check", "examples/missing.sis"])
         self.assertNotEqual(missing.returncode, 0)
@@ -262,6 +262,42 @@ class FrontendTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count("scf.for "), 2)
         self.assertNotIn('"sisal.', result.stdout)
+
+    def test_fused_squared_distance(self):
+        for mode, loop in [("--emit-sisal", '"sisal.ordered_sum"'), ("--emit-mlir", "scf.for ")]:
+            result = invoke(["-O1", mode, "examples/squared_distance.sis"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.count(loop), 1)
+            for removed in ['"sisal.array_of"', "memref.alloc", "memref.store", "memref.dealloc"]:
+                self.assertNotIn(removed, result.stdout)
+            self.assertIn('loc("examples/squared_distance.sis":', result.stdout)
+        result = invoke(["-O0", "--emit-mlir", "examples/squared_distance.sis"])
+        self.assertEqual(result.stdout.count("scf.for "), 2)
+
+    def test_fusion_eligibility(self):
+        def program(body, element="real"):
+            return (f"function f(a: array [{element}]; lo, hi: integer returns {element}) "
+                    + body + " end function")
+
+        producer = "let b := for i in lo, hi returns array of a[i] end for "
+        cases = [
+            (program(producer + "in for j in lo, hi returns value of sum b[j] + b[j] end for end let"), 0),
+            (program("let b := for i in 1, 3 returns array of a[i] end for "
+                     "in for j in 1, 3 returns value of sum b[j] end for end let"), 0),
+            (program(producer + "in for j in lo, hi returns value of sum b[j] end for end let", "integer"), 1),
+            (program(producer + "in for j in lo, hi returns value of sum b[lo] end for end let"), 1),
+            (program(producer + "in for j in lo, hi - 1 returns value of sum b[j] end for end let"), 1),
+            (program(producer + "in (for j in lo, hi returns value of sum b[j] end for) + b[lo] end let"), 1),
+            (program(producer + "in for j in lo, hi returns value of sum b[j] + a[j] end for end let"), 1),
+            (program(producer + "; x := a[lo] in for j in lo, hi returns value of sum b[j] + x end for end let"), 1),
+            (program(producer + "in for j in lo, hi x := 2147483647 + j "
+                     "returns value of sum b[j] end for end let"), 1),
+        ]
+        for source, arrays in cases:
+            with self.subTest(source=source):
+                result = invoke(["-O1", "--emit-sisal", "-"], source)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.count('"sisal.array_of"'), arrays)
 
     def test_invalid_module_emits_no_partial_ir(self):
         result = invoke(["--emit-mlir", "-"],

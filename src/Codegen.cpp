@@ -114,22 +114,9 @@ private:
 
   Value load(Location loc, const ir::Load &load) {
     auto array = arrays.at(load.array.id);
-    Value index = builder.create<arith::ExtSIOp>(loc, builder.getI64Type(),
-                                                 get(load.index));
-    Value lower =
-        builder.create<arith::ExtSIOp>(loc, builder.getI64Type(), array.origin);
-    Value offset = builder.create<arith::SubIOp>(loc, index, lower);
-    Value zero = builder.create<arith::ConstantIndexOp>(loc, 0);
-    Value size = builder.create<memref::DimOp>(loc, array.storage, zero);
-    Value length =
-        builder.create<arith::IndexCastUIOp>(loc, builder.getI64Type(), size);
-    // Unsigned comparison rejects negative offsets as well.
-    Value valid = builder.create<arith::CmpIOp>(loc, arith::CmpIPredicate::ult,
-                                                offset, length);
-    builder.create<cf::AssertOp>(loc, valid, "array index out of bounds");
-    Value pos =
-        builder.create<arith::IndexCastOp>(loc, builder.getIndexType(), offset);
-    return builder.create<memref::LoadOp>(loc, array.storage, ValueRange{pos});
+    Type element = cast<MemRefType>(array.storage.getType()).getElementType();
+    return builder.create<LoadOp>(loc, element, array.storage, array.origin,
+                                  get(load.index));
   }
 
   Value range(Location loc, ir::Value result, const ir::Range &range) {

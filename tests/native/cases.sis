@@ -37,3 +37,15 @@ function sum_rows(returns integer)
     returns value of sum row[0] + row[1]
     end for
 end function
+
+function copied_sum(a: array [real]; n: integer returns real)
+    let b := for i in 1, n returns array of a[i] end for
+    in for i in 1, n returns value of sum b[i] end for end let
+end function
+
+function trapping_consumer(a: array [real]; n: integer returns real)
+    let b := for i in 1, n returns array of a[i] end for
+    in for i in 1, n
+        x := 2147483647 + i
+    returns value of sum b[i] end for end let
+end function

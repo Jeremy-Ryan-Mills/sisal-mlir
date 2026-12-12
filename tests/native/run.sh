@@ -15,27 +15,35 @@ build/compiler/mlir/sisal-opt --split-input-file --verify-diagnostics tests/mlir
 build/compiler/mlir/sisal-opt --lower-sisal-to-scf tests/mlir/empty-origin.mlir -o "$work/origin.mlir"
 mlir-opt --canonicalize "$work/origin.mlir" -o "$work/origin-folded.mlir"
 FileCheck tests/mlir/empty-origin.mlir --input-file="$work/origin-folded.mlir"
+build/compiler/mlir/sisal-opt --fuse-sisal-array-reduction tests/mlir/fusion.mlir -o "$work/fused.mlir"
+FileCheck tests/mlir/fusion.mlir --input-file="$work/fused.mlir"
 
 cat examples/dot_product.sis examples/squared_distance.sis tests/native/cases.sis > "$work/cases.sis"
-build/compiler/sisalc --emit-mlir "$work/cases.sis" > "$work/cases.mlir"
-mlir-opt "$work/cases.mlir" --convert-scf-to-cf --convert-arith-to-llvm \
-    --finalize-memref-to-llvm --convert-func-to-llvm --convert-cf-to-llvm \
-    --reconcile-unrealized-casts -o "$work/lowered.mlir"
-mlir-translate --mlir-to-llvmir "$work/lowered.mlir" -o "$work/cases.ll"
-llc -filetype=obj -relocation-model=pic "$work/cases.ll" -o "$work/cases.o"
-"${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror tests/native/host.cpp "$work/cases.o" -o "$work/host"
-
-"$work/host"
-# Limit the trap subprocesses to 256 MiB so the full i32 range allocation fails deterministically.
-ulimit -v 262144
-for case in below-origin past-end wide-offset sum-overflow product-overflow array-below array-above array-empty array-allocation; do
-    status=0
-    "$work/host" "$case" > "$work/trap.log" 2>&1 || status=$?
-    # The LLVM lowering of cf.assert calls abort (SIGABRT = 6 on Linux).
-    if [ "$status" -ne 134 ]; then
-        cat "$work/trap.log" >&2
-        echo "$case: expected SIGABRT, got status $status" >&2
-        exit 1
-    fi
+for mode in -O0 -O1; do
+    build/compiler/sisalc "$mode" --emit-mlir "$work/cases.sis" > "$work/cases.mlir"
+    mlir-opt "$work/cases.mlir" --convert-scf-to-cf --convert-arith-to-llvm \
+        --finalize-memref-to-llvm --convert-func-to-llvm --convert-cf-to-llvm \
+        --reconcile-unrealized-casts -o "$work/lowered.mlir"
+    mlir-translate --mlir-to-llvmir "$work/lowered.mlir" -o "$work/cases.ll"
+    llc -filetype=obj -relocation-model=pic "$work/cases.ll" -o "$work/cases.o"
+    "${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror tests/native/host.cpp "$work/cases.o" -o "$work/host"
+    (
+        "$work/host"
+        # Limit the trap subprocesses to 256 MiB so the full i32 range allocation fails deterministically.
+        ulimit -v 262144
+        for case in below-origin past-end wide-offset sum-overflow product-overflow array-below array-above array-empty array-allocation fused-source-bounds fusion-trap-order; do
+            status=0
+            "$work/host" "$case" > "$work/trap.log" 2>&1 || status=$?
+            # The LLVM lowering of cf.assert calls abort (SIGABRT = 6 on Linux).
+            if [ "$status" -ne 134 ]; then
+                cat "$work/trap.log" >&2
+                echo "$case: expected SIGABRT, got status $status" >&2
+                exit 1
+            fi
+            if [ "$case" = "fusion-trap-order" ]; then
+                grep -F "array index out of bounds" "$work/trap.log" > /dev/null
+            fi
+        done
+    )
 done
-echo "Native CPU acceptance tests passed."
+echo "Native CPU acceptance tests passed at -O0 and -O1."

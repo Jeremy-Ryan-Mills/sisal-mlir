@@ -39,3 +39,15 @@ def Sisal_YieldOp : Op<Sisal_Dialect, "yield",
   let summary = "Return the scalar term for one range iteration";
   let arguments = (ins Sisal_Scalar:$value);
 }
+
+def Sisal_LoadOp : Op<Sisal_Dialect, "load"> {
+  let summary = "Read an array element using a checked logical index";
+  let description = [{
+    The origin is the logical index of the first element. Access outside the
+    array extent traps. The result type must match the array element type.
+  }];
+  let arguments = (ins MemRefRankOf<[I32, F32], [1]>:$array,
+                       I32:$origin, I32:$index);
+  let results = (outs Sisal_Scalar:$value);
+  let hasVerifier = 1;
+}

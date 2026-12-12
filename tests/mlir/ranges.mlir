@@ -43,3 +43,18 @@ func.func @wrong_shape(%n: i32) {
   }) : (i32, i32) -> (memref<4xi32>, i32)
   return
 }
+
+// -----
+
+func.func @checked_load(%array: memref<?xf32>, %lo: i32, %i: i32) -> f32 {
+  %v = "sisal.load"(%array, %lo, %i) : (memref<?xf32>, i32, i32) -> f32
+  return %v : f32
+}
+
+// -----
+
+func.func @wrong_load_type(%array: memref<?xf32>, %lo: i32) -> i32 {
+  // expected-error @+1 {{result must match the array element type}}
+  %v = "sisal.load"(%array, %lo, %lo) : (memref<?xf32>, i32, i32) -> i32
+  return %v : i32
+}

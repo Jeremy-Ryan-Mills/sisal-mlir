@@ -17,40 +17,54 @@
 
 namespace {
 constexpr std::string_view usage =
-    "usage: sisalc <--check|--emit-sisal|--emit-mlir> <source.sis|->";
+    "usage: sisalc [-O0|-O1] <--check|--emit-sisal|--emit-mlir> <source.sis|->";
 
 int run(int argc, char **argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--help") {
     std::cout << usage << '\n';
     return 0;
   }
-  if (argc != 3 || (std::string_view(argv[1]) != "--check" &&
-                    std::string_view(argv[1]) != "--emit-mlir" &&
-                    std::string_view(argv[1]) != "--emit-sisal")) {
+  int first = 1;
+  bool optimize = false;
+  if (argc > 1 && (std::string_view(argv[1]) == "-O0" ||
+                   std::string_view(argv[1]) == "-O1")) {
+    optimize = std::string_view(argv[1]) == "-O1";
+    ++first;
+  }
+  if (argc - first != 2) {
     std::cerr << usage << '\n';
     return 1;
   }
-  auto input = llvm::MemoryBuffer::getFileOrSTDIN(argv[2]);
+  std::string_view mode(argv[first]);
+  if (mode != "--check" && mode != "--emit-mlir" && mode != "--emit-sisal") {
+    std::cerr << usage << '\n';
+    return 1;
+  }
+  const char *path = argv[first + 1];
+  auto input = llvm::MemoryBuffer::getFileOrSTDIN(path);
   if (!input) {
-    std::cerr << argv[2] << ": " << input.getError().message() << '\n';
+    std::cerr << path << ": " << input.getError().message() << '\n';
     return 1;
   }
   std::string_view source((*input)->getBufferStart(),
                           (*input)->getBufferSize());
   try {
     auto functions = sisal::check(sisal::parse(source));
-    if (std::string_view(argv[1]) == "--check")
+    if (mode == "--check")
       return 0;
     mlir::MLIRContext context;
     context.loadDialect<sisal::SisalDialect, mlir::arith::ArithDialect,
                         mlir::cf::ControlFlowDialect, mlir::func::FuncDialect,
                         mlir::memref::MemRefDialect, mlir::scf::SCFDialect>();
-    auto module = sisal::emit(functions, context, argv[2], source);
+    auto module = sisal::emit(functions, context, path, source);
     if (mlir::failed(mlir::verify(*module)))
       return 1;
-    if (std::string_view(argv[1]) == "--emit-mlir") {
+    if (optimize || mode == "--emit-mlir") {
       mlir::PassManager passes(&context);
-      passes.addPass(sisal::createLowerToSCFPass());
+      if (optimize)
+        passes.addPass(sisal::createFuseArrayReductionPass());
+      if (mode == "--emit-mlir")
+        passes.addPass(sisal::createLowerToSCFPass());
       if (mlir::failed(passes.run(*module)))
         return 1;
     }
@@ -67,7 +81,7 @@ int run(int argc, char **argv) {
          i < prefix.size(); ++i)
       if ((static_cast<unsigned char>(prefix[i]) & 0xC0) != 0x80)
         ++column;
-    std::cerr << argv[2] << ':' << line << ':' << column
+    std::cerr << path << ':' << line << ':' << column
               << ": error: " << error.what() << '\n';
     return 1;
   }

@@ -19,6 +19,8 @@ The compiler supports `integer` (i32), `real` (f32), type aliases, rank-one arra
 
 The [squared-distance example](examples/squared_distance.sis) uses `let` and `returns array of` to build a temporary array of differences, then sums their squares in a second loop. Nonempty arrays inherit the range’s lower bound. Functions currently return scalars.
 
+Use `sisalc -O1 --emit-mlir` to fuse eligible array producers into ordered real reductions. Squared distance becomes one loop with no temporary array. Fusion preserves checked source reads and floating-point order. The default `-O0` keeps the two-loop baseline.
+
 ## Development
 
 Python 3 runs the CLI tests through CTest. The compiler and standalone `build/compiler/mlir/sisal-opt` share the dialect and lowering library.

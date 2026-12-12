@@ -14,4 +14,7 @@ namespace sisal {
 // Construct the ordered CPU lowering pass for an in-process pipeline.
 std::unique_ptr<mlir::Pass> createLowerToSCFPass();
 void registerLowerToSCFPass();
+// Fuse eligible array producers into ordered real reductions.
+std::unique_ptr<mlir::Pass> createFuseArrayReductionPass();
+void registerFuseArrayReductionPass();
 } // namespace sisal

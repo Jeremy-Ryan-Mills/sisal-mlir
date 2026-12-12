@@ -43,3 +43,9 @@ LogicalResult sisal::ArrayOfOp::verifyRegions() {
   return verifyRangeBody(*this, getBody().front(),
                          getArray().getType().getElementType());
 }
+
+LogicalResult sisal::LoadOp::verify() {
+  if (getValue().getType() != getArray().getType().getElementType())
+    return emitOpError("result must match the array element type");
+  return success();
+}

@@ -66,3 +66,15 @@ end function
 function comparison_precedence(returns boolean)
     2 + 3 * 4 < 3 * (2 + 3)
 end function
+
+function negate_boolean(x: boolean returns boolean)
+    ~x
+end function
+
+function not_comparison(x: integer returns boolean)
+    ~(x < 0)
+end function
+
+function unary_precedence(x: integer returns boolean)
+    ~false = (-x * 2 < 0)
+end function

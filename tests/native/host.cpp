@@ -18,6 +18,14 @@ struct Vector {
 };
 
 extern "C" {
+int32_t _mlir_ciface_sisal_negate_integer(int32_t);
+float _mlir_ciface_sisal_negate_real(float);
+int32_t _mlir_ciface_sisal_negate_expression(int32_t);
+float _mlir_ciface_sisal_negated_copy_sum(const Vector *, int32_t, int32_t);
+bool _mlir_ciface_sisal_negate_boolean(bool);
+bool _mlir_ciface_sisal_not_comparison(int32_t);
+bool _mlir_ciface_sisal_unary_precedence(int32_t);
+
 float _mlir_ciface_sisal_choose(bool, float, float);
 float _mlir_ciface_sisal_guarded_access(const Vector *, int32_t, int32_t,
                                         int32_t, int32_t);
@@ -102,6 +110,8 @@ int main(int argc, char **argv) {
       dot({1.0}, min, {1.0}, 1, 1);
     else if (test == "sum-overflow")
       _mlir_ciface_sisal_range_sum(max - 1, max);
+    else if (test == "negate-overflow")
+      _mlir_ciface_sisal_negate_integer(min);
     else if (test == "product-overflow")
       _mlir_ciface_sisal_arithmetic(0, min);
     else if (test == "helper-bounds") {
@@ -233,6 +243,27 @@ int main(int argc, char **argv) {
   Vector activationArray(activations);
   equal(_mlir_ciface_sisal_relu_sum(&activationArray, -2, -2, 1), 6.0F);
   equal(_mlir_ciface_sisal_relu_sum(&activationArray, -2, max, min), 0.0F);
+
+  for (int32_t value : {min + 1, -1, 0, 1, max})
+    equal(_mlir_ciface_sisal_negate_integer(value), -value);
+  equal(_mlir_ciface_sisal_negate_expression(2), -6);
+  for (float value : {-infinity, -2.0F, -0.0F, 0.0F, 2.0F, infinity}) {
+    equal(_mlir_ciface_sisal_negate_real(value), -value);
+    equal(std::signbit(_mlir_ciface_sisal_negate_real(value)),
+          std::signbit(-value));
+  }
+  equal(std::isnan(_mlir_ciface_sisal_negate_real(nan)), true);
+  equal(std::signbit(_mlir_ciface_sisal_negate_real(nan)), !std::signbit(nan));
+  equal(_mlir_ciface_sisal_negate_boolean(false), true);
+  equal(_mlir_ciface_sisal_negate_boolean(true), false);
+  equal(_mlir_ciface_sisal_not_comparison(-1), false);
+  equal(_mlir_ciface_sisal_not_comparison(0), true);
+  equal(_mlir_ciface_sisal_unary_precedence(3), true);
+  equal(_mlir_ciface_sisal_unary_precedence(-3), false);
+  equal(std::signbit(_mlir_ciface_sisal_negated_copy_sum(&zeroArray, 1, 1)),
+        true);
+  equal(_mlir_ciface_sisal_negated_copy_sum(&cancellationArray, 1, 3), 1.0F);
+  equal(_mlir_ciface_sisal_negated_copy_sum(&zeroArray, 1, 0), 0.0F);
 
   std::mt19937 random(42);
   // Large ranges catch accidental per-iteration stack allocation in lowering.

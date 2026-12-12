@@ -11,6 +11,7 @@ def invoke(args, source=""):
 
 
 ACCEPTED = [
+    "function f(x: integer returns integer) -x end function",
     (
         "% a comment with λ\nTYPE V = array [integer]; type W = V;\n    FUNCTION F(A : "
         "W; n : INTEGER RETURNS integer)\n      FOR i IN -1, N\n        x := a[I]; y :="
@@ -180,10 +181,6 @@ REJECTED = [
         "unexpected 'e'",
     ),
     (
-        "function f(x: integer returns integer) -x end function",
-        "unexpected 'x'",
-    ),
-    (
         "function f(returns integer) let x := 1 y := 2 in x end let end function",
         "unexpected 'y'",
     ),
@@ -286,6 +283,30 @@ class FrontendTests(unittest.TestCase):
         result = invoke(["--check", "-"], "function f(a: array [boolean] returns boolean) a[0] end function")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("numeric array elements", result.stderr)
+
+    def test_unary_expressions(self):
+        for body, type_name in [("--(2+3)", "integer"), ("~~true", "boolean"),
+                                ("-2147483648", "integer"), ("-(1.0)", "real"),
+                                ("-if true then 1 else 2 end if", "integer")]:
+            with self.subTest(body=body):
+                result = invoke(["--emit-llvm", "-"], f"function f(returns {type_name}) {body} end function")
+                self.assertEqual(result.returncode, 0, result.stderr)
+        for body, message in [("-true", "unary '-' requires a numeric scalar"),
+                              ("~1", "operator '~' requires boolean"),
+                              ("-(for i in 1,2 returns array of i end for)", "unary '-' requires a numeric scalar"),
+                              ("-2147483649", "outside the i32 range")]:
+            with self.subTest(body=body):
+                result = invoke(["--emit-llvm", "-"], f"function f(returns integer) {body} end function")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(message, result.stderr)
+        source = ("function f(a:array [real];n:integer returns real) "
+                  "let b:=for i in 1,n returns array of -a[i] end for "
+                  "in for i in 1,n returns value of sum -b[i] end for end let end function")
+        result = invoke(["-O1", "--emit-mlir", "-"], source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("scf.for "), 1)
+        self.assertNotIn("memref.alloc", result.stdout)
 
     def test_cli(self):
         self.assertEqual(invoke(["--help"]).returncode, 0)

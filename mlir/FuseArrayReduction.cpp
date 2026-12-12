@@ -18,8 +18,8 @@ bool sameBound(Value lhs, Value rhs) {
 }
 
 bool scalarArithmetic(Operation &op) {
-  return isa<arith::ConstantOp, arith::AddFOp, arith::SubFOp, arith::MulFOp>(
-      op);
+  return isa<arith::ConstantOp, arith::AddFOp, arith::SubFOp, arith::MulFOp,
+             arith::NegFOp>(op);
 }
 
 bool supportedProducer(Operation &op) {

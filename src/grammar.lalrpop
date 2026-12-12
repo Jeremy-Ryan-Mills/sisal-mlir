@@ -39,9 +39,10 @@ Atom: Expr<'input> = {
     <start:@L> "let" <bindings:NonEmptyBindings> "in" <body:Expr> "end" "let" =>
         Expr { start, kind: ExprKind::Let { bindings, body: Box::new(body) } },
     <at:@L> "for" <index:Name> "in" <lower:Expr> "," <upper:Expr> <bindings:Bindings>
-    "returns" "value" "of" "sum" <term:Expr> "end" "for" =>
-        Expr { start: at, kind: ExprKind::Sum(Box::new(Sum { index, lower, upper, bindings, term })) },
+    "returns" <returns:LoopReturn> <term:Expr> "end" "for" =>
+        Expr { start: at, kind: ExprKind::For(Box::new(ForExpr { index, lower, upper, bindings, returns, term })) },
 };
+LoopReturn: LoopReturn = { "value" "of" "sum" => LoopReturn::Sum, "array" "of" => LoopReturn::Array };
 Number: (&'input str, Scalar) = { <INTEGER> => (<>, Scalar::Integer), <REAL> => (<>, Scalar::Real) };
 Binding: (Name<'input>, Expr<'input>) = <Name> ":=" <Expr>;
 Bindings: Vec<(Name<'input>, Expr<'input>)> = <NonEmptyBindings?> => <>.unwrap_or_default();

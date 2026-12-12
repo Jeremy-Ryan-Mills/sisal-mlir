@@ -1,0 +1,12 @@
+function squared_distance(A, B : array [real]; lo, hi : integer returns real)
+    let
+        differences := for i in lo, hi
+                       returns array of A[i] - B[i]
+                       end for
+    in
+        for i in lo, hi
+            d := differences[i]
+        returns value of sum d * d
+        end for
+    end let
+end function

@@ -213,6 +213,39 @@ fn emits_structured_ir_with_source_locations() {
 }
 
 #[test]
+fn squared_distance_materializes_one_temporary_between_two_loops() {
+    let out = invoke(&["--emit-mlir", "examples/squared_distance.sis"], "");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ir = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(ir.matches("scf.for ").count(), 2);
+    assert_eq!(ir.matches("memref.alloc(").count(), 1);
+    assert_eq!(ir.matches("memref.dealloc ").count(), 1);
+    assert_eq!(ir.matches("memref.store ").count(), 1);
+}
+
+#[test]
+fn array_construction_preserves_rank_and_result_restrictions() {
+    reject(
+        "function f(a: array [real] returns real)
+              let b := for i in 1, 2 returns array of a end for in 0. end let
+            end function",
+        "array of requires a scalar element",
+    );
+    reject(
+        "function f(returns array [integer]) for i in 1, 2 returns array of i end for end function",
+        "this subset supports scalar function results",
+    );
+    reject(
+        "function f(returns integer) for i in 1, 2 returns array of i end for end function",
+        "function result requires integer, found array [integer]",
+    );
+}
+
+#[test]
 fn invalid_module_emits_no_partial_ir() {
     let out = invoke(
         &["--emit-mlir", "-"],

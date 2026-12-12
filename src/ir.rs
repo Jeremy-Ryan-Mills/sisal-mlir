@@ -54,14 +54,14 @@ pub(crate) enum Operation {
     Integer(i32),
     Real(f32),
     Binary(Operator, Value, Value),
-    Load {
-        array: Value,
-        index: Value,
-    },
-    Sum {
-        index: Value,
-        lower: Value,
-        upper: Value,
-        body: Block,
-    },
+    Load { array: Value, index: Value },
+    Sum(RangeLoop),
+    ArrayOf(RangeLoop),
+}
+
+pub(crate) struct RangeLoop {
+    pub index: Value,
+    pub lower: Value,
+    pub upper: Value,
+    pub body: Block,
 }

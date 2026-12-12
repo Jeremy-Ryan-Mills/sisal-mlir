@@ -23,3 +23,17 @@ function scoped(x : integer returns integer)
         z := let x := 1 in x + y end let
     in z - x end let
 end function
+
+function range_element(lo, hi, k : integer returns integer)
+    let
+        indices := let a := for i in lo, hi returns array of i end for in a end let;
+        alias := indices
+    in alias[k] end let
+end function
+
+function sum_rows(returns integer)
+    for i in -1, 1
+        row := for j in 0, 1 returns array of i + j end for
+    returns value of sum row[0] + row[1]
+    end for
+end function

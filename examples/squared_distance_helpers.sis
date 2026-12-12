@@ -1,0 +1,14 @@
+function difference(x, y: real returns real)
+    x - y
+end function
+
+function square(x: real returns real)
+    x * x
+end function
+
+function helper_distance(a, b: array [real]; lo, hi: integer returns real)
+    let differences := for i in lo, hi
+        returns array of difference(a[i], b[i]) end for
+    in for i in lo, hi returns value of sum square(differences[i]) end for
+    end let
+end function

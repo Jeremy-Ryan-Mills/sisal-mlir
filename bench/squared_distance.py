@@ -32,24 +32,24 @@ def run(command, **kwargs):
     return subprocess.run(command, check=True, capture_output=True, text=True, **kwargs)
 
 
-def compile_kernel(compiler, mode, directory):
+def compile_kernel(compiler, mode, directory, source, symbol):
     obj = directory / f"{mode}.o"
     library = directory / f"{mode}.so"
     started = time.perf_counter()
     with obj.open("wb") as output:
         subprocess.run(
             [str(compiler), f"-{mode}", "--emit-obj",
-             str(ROOT / "examples/squared_distance.sis")],
+             str(source)],
             stdout=output, stderr=subprocess.PIPE, check=True, text=True,
         )
     run([os.environ.get("CXX", "c++"), "-shared", str(obj), "-o", str(library)])
     elapsed = time.perf_counter() - started
     # Collect structural metrics outside the timed native compilation.
     module = run([str(compiler), f"-{mode}", "--emit-mlir",
-                  str(ROOT / "examples/squared_distance.sis")]).stdout
+                  str(source)]).stdout
     # Keep each library alive for the lifetime of its callable.
     loaded = ctypes.CDLL(str(library))
-    function = loaded._mlir_ciface_sisal_squared_distance
+    function = getattr(loaded, "_mlir_ciface_sisal_" + symbol)
     function.argtypes = [
         ctypes.POINTER(Vector), ctypes.c_int32,
         ctypes.POINTER(Vector), ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
@@ -59,6 +59,7 @@ def compile_kernel(compiler, mode, directory):
         "compile_seconds": elapsed,
         "loops": module.count("scf.for "),
         "temporary_arrays": module.count("memref.alloc("),
+        "sisal_calls": module.count("call @sisal_"),
     }
 
 
@@ -129,6 +130,7 @@ def main():
     parser.add_argument("--compiler", type=pathlib.Path, default=ROOT / "build/compiler/sisalc")
     parser.add_argument("--sizes", type=positive, nargs="+", default=[1024, 65536, 1048576])
     parser.add_argument("--samples", type=positive, default=11)
+    parser.add_argument("--kernel", choices=["direct", "helpers"], default="direct")
     args = parser.parse_args()
     if sys.platform != "linux" or ctypes.sizeof(ctypes.c_void_p) != 8:
         parser.error("this native benchmark requires 64-bit Linux")
@@ -136,13 +138,20 @@ def main():
     if not compiler.is_file():
         parser.error(f"build the compiler first: {compiler}")
 
+    filename, symbol = {
+        "direct": ("squared_distance.sis", "squared_distance"),
+        "helpers": ("squared_distance_helpers.sis", "helper_distance"),
+    }[args.kernel]
+    source = ROOT / "examples" / filename
     with tempfile.TemporaryDirectory(prefix="sisal-bench-") as directory:
         kernels = {
-            mode: compile_kernel(compiler, mode, pathlib.Path(directory))
+            mode: compile_kernel(compiler, mode, pathlib.Path(directory), source, symbol)
             for mode in ["O0", "O1"]
         }
         functions = {mode: kernel[1] for mode, kernel in kernels.items()}
         report = {
+            "kernel": args.kernel,
+            "kernel_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
             "source_commit": run(["git", "rev-parse", "HEAD"], cwd=ROOT).stdout.strip(),
             "working_tree_dirty": bool(run(["git", "status", "--porcelain"], cwd=ROOT).stdout),
             "platform": platform.platform(),

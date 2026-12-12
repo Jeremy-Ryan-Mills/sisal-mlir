@@ -31,6 +31,9 @@ bool _mlir_ciface_sisal_boolean_different(bool, bool);
 int32_t _mlir_ciface_sisal_compare_integer(int32_t, int32_t);
 int32_t _mlir_ciface_sisal_compare_real(float, float);
 bool _mlir_ciface_sisal_comparison_precedence();
+float _mlir_ciface_sisal_helper_distance(const Vector *, int32_t,
+                                         const Vector *, int32_t, int32_t,
+                                         int32_t);
 float _mlir_ciface_sisal_relu(float);
 float _mlir_ciface_sisal_relu_sum(const Vector *, int32_t, int32_t, int32_t);
 
@@ -58,6 +61,8 @@ float _mlir_ciface_sisal_squared_distance(const Vector *, int32_t,
 int32_t _mlir_ciface_sisal_range_element(int32_t, int32_t, int32_t);
 int32_t _mlir_ciface_sisal_sum_rows();
 float _mlir_ciface_sisal_copied_sum(const Vector *, int32_t, int32_t);
+float _mlir_ciface_sisal_trapping_call_consumer(const Vector *, int32_t,
+                                                int32_t);
 float _mlir_ciface_sisal_trapping_consumer(const Vector *, int32_t, int32_t);
 }
 
@@ -99,7 +104,11 @@ int main(int argc, char **argv) {
       _mlir_ciface_sisal_range_sum(max - 1, max);
     else if (test == "product-overflow")
       _mlir_ciface_sisal_arithmetic(0, min);
-    else if (test == "conditional-overflow")
+    else if (test == "helper-bounds") {
+      std::vector<float> data{1.0};
+      Vector array(data);
+      _mlir_ciface_sisal_helper_distance(&array, -2, &array, -2, -2, -1);
+    } else if (test == "conditional-overflow")
       _mlir_ciface_sisal_guarded_overflow(1);
     else if (test == "factorial-overflow")
       _mlir_ciface_sisal_factorial(13);
@@ -121,11 +130,14 @@ int main(int argc, char **argv) {
       _mlir_ciface_sisal_range_element(9, 8, 1);
     else if (test == "array-allocation")
       _mlir_ciface_sisal_range_element(min, max, 0);
-    else if (test == "fused-source-bounds" || test == "fusion-trap-order") {
+    else if (test == "fused-source-bounds" || test == "fusion-trap-order" ||
+             test == "inlined-trap-order") {
       std::vector<float> data{1.0, 2.0};
       Vector array(data);
       if (test == "fused-source-bounds")
         _mlir_ciface_sisal_copied_sum(&array, 1, 3);
+      else if (test == "inlined-trap-order")
+        _mlir_ciface_sisal_trapping_call_consumer(&array, 1, 3);
       else
         _mlir_ciface_sisal_trapping_consumer(&array, 1, 3);
     } else {
@@ -146,6 +158,8 @@ int main(int argc, char **argv) {
   equal(_mlir_ciface_sisal_squared_distance(&a, -2, &b, -1, -1, 0), 13.0F);
   equal(_mlir_ciface_sisal_squared_distance(&a, -2, &b, -1, 0, 0), 9.0F);
   equal(_mlir_ciface_sisal_squared_distance(&a, -2, &b, -1, max, min), 0.0F);
+  equal(_mlir_ciface_sisal_helper_distance(&a, -2, &b, -1, -1, 0), 13.0F);
+  equal(_mlir_ciface_sisal_helper_distance(&a, -2, &b, -1, max, min), 0.0F);
   equal(_mlir_ciface_sisal_range_sum(max, max), max);
   equal(_mlir_ciface_sisal_range_sum(min, min), min);
   equal(_mlir_ciface_sisal_range_sum(0, -1), 0);
@@ -235,6 +249,9 @@ int main(int argc, char **argv) {
     Vector lhs(left), rhs(right);
     equal(
         _mlir_ciface_sisal_squared_distance(&lhs, -3, &rhs, -3, -3, length - 4),
+        expected);
+    equal(
+        _mlir_ciface_sisal_helper_distance(&lhs, -3, &rhs, -3, -3, length - 4),
         expected);
   }
 }

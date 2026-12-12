@@ -20,7 +20,7 @@ The compiler supports `integer` (i32), `real` (f32), `boolean`, type aliases, ra
 
 The [squared-distance example](examples/squared_distance.sis) uses `let` and `returns array of` to build a temporary array of differences, then sums their squares in a second loop. Nonempty arrays inherit the range’s lower bound. Functions return scalars and accept scalar or array arguments. Calls support recursion; declare later functions with `forward function` headers after type aliases, following [SISAL’s declaration rules](https://kestrel.nmt.edu/~raymond/software/sisal/tutorial/14.Funcs.progs.html).
 
-Use `sisalc -O1 --emit-mlir` to fuse eligible array producers into ordered real reductions. Squared distance becomes one loop with no temporary array. Fusion preserves checked source reads and floating-point order. The default `-O0` keeps the two-loop baseline.
+Use `sisalc -O1 --emit-mlir` to inline function calls and fuse eligible array producers into ordered real reductions. Squared distance becomes one loop with no temporary array. Fusion preserves checked source reads and floating-point order. The default `-O0` keeps the two-loop baseline.
 
 ## Development
 
@@ -32,7 +32,7 @@ ctest --test-dir build/compiler --output-on-failure
 tests/native/run.sh
 ```
 
-The native tests require x86-64 Linux and LLVM tools on `PATH`. They compile and execute the kernels and check runtime traps. Benchmark materialized and fused squared distance with `python3 bench/squared_distance.py > build/squared-distance.json`. The standard-library runner checks bitwise agreement with an ordered f32 reference, then records compilation, input setup and warmed execution separately. Execution samples include Python-to-native call overhead.
+The native tests require x86-64 Linux and LLVM tools on `PATH`. They compile and execute the kernels and check runtime traps. Benchmark materialized and fused squared distance with `python3 bench/squared_distance.py > build/squared-distance.json`. The standard-library runner checks bitwise agreement with an ordered f32 reference, then records compilation, input setup and warmed execution separately. Add `--kernel helpers` to measure the same computation written with [helper functions](examples/squared_distance_helpers.sis). Execution samples include Python-to-native call overhead.
 
 ## VS Code
 

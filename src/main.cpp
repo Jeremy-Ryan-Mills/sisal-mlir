@@ -1,3 +1,4 @@
+#include "CHeader.h"
 #include "Check.h"
 #include "Codegen.h"
 #include "Diagnostic.h"
@@ -18,11 +19,12 @@
 #include "llvm/Support/raw_ostream.h"
 #include <algorithm>
 #include <iostream>
+#include <stdexcept>
 
 namespace {
 constexpr std::string_view usage =
     "usage: sisalc [-O0|-O1] "
-    "<--check|--emit-sisal|--emit-mlir|--emit-llvm|--emit-obj> "
+    "<--check|--emit-header|--emit-sisal|--emit-mlir|--emit-llvm|--emit-obj> "
     "<source.sis|->";
 
 int run(int argc, char **argv) {
@@ -47,7 +49,8 @@ int run(int argc, char **argv) {
   }
   std::string_view mode(argv[first]);
   if (mode != "--check" && mode != "--emit-mlir" && mode != "--emit-sisal" &&
-      mode != "--emit-llvm" && mode != "--emit-obj") {
+      mode != "--emit-llvm" && mode != "--emit-obj" &&
+      mode != "--emit-header") {
     std::cerr << usage << '\n';
     return 1;
   }
@@ -63,6 +66,13 @@ int run(int argc, char **argv) {
     auto functions = sisal::check(sisal::parse(source));
     if (mode == "--check")
       return 0;
+    if (mode == "--emit-header") {
+      sisal::emitCHeader(functions, std::cout);
+      std::cout.flush();
+      if (!std::cout)
+        throw std::runtime_error("failed to write C header");
+      return 0;
+    }
     mlir::DialectRegistry registry;
     mlir::func::registerInlinerExtension(registry);
     mlir::MLIRContext context(registry);

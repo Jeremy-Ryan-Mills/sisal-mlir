@@ -14,6 +14,9 @@ build/compiler/sisalc --check examples/dot_product.sis
 build/compiler/sisalc --emit-sisal examples/dot_product.sis
 build/compiler/sisalc --emit-mlir examples/dot_product.sis
 build/compiler/sisalc -O1 --emit-obj examples/squared_distance.sis > build/squared-distance.o
+build/compiler/sisalc --emit-header examples/squared_distance.sis > build/squared-distance.h
+cc -std=c11 -I build examples/squared_distance.c build/squared-distance.o -o build/squared-distance
+build/squared-distance
 ```
 
 The compiler supports `integer` (i32), `real` (f32), `boolean`, type aliases, rank-one arrays with explicit lower bounds, and inclusive loops with `value of sum`. The CPU backend sums in source order. Out-of-bounds reads and integer overflow abort the native call. Scalar `if`/`elseif`/`else` expressions evaluate only the selected branch; [ReLU sum](examples/relu_sum.sis) demonstrates comparisons and conditional calls. Unary negation, boolean literals, comparisons, and boolean `~` are supported; boolean arrays and `&`/`|` are not yet implemented.
@@ -24,10 +27,10 @@ Use `sisalc -O1 --emit-mlir` to inline function calls and fuse eligible array pr
 
 ## Development
 
-Python 3 runs the CLI tests through CTest. The compiler and standalone `build/compiler/mlir/sisal-opt` share the dialect and lowering library. `--emit-llvm` prints verified LLVM IR. `--emit-obj` writes a position-independent object for the native 64-bit CPU to standard output. Both run in process.
+Python 3 runs the CLI tests through CTest. The compiler and standalone `build/compiler/mlir/sisal-opt` share the dialect and lowering library. `--emit-llvm` prints verified LLVM IR. `--emit-obj` writes a position-independent object for the native 64-bit CPU to standard output. Both run in process. `--emit-header` generates C/C++ declarations for the object; numeric arrays use contiguous borrowed descriptors and a separate logical lower bound.
 
 ```sh
-clang-format-18 --dry-run --Werror src/*.cpp src/*.h mlir/*.cpp mlir/*.h tests/native/host.cpp
+git ls-files '*.cpp' '*.h' '*.c' | xargs clang-format-18 --dry-run --Werror
 ctest --test-dir build/compiler --output-on-failure
 tests/native/run.sh
 ```

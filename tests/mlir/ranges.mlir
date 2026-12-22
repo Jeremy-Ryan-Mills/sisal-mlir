@@ -58,3 +58,25 @@ func.func @wrong_load_type(%array: memref<?xf32>, %lo: i32) -> i32 {
   %v = "sisal.load"(%array, %lo, %lo) : (memref<?xf32>, i32, i32) -> i32
   return %v : i32
 }
+
+// -----
+
+func.func @wrong_greatest_term(%n: i32) -> f32 {
+  // expected-error @+1 {{body must yield 'f32'}}
+  %max = "sisal.ordered_greatest"(%n, %n) ({
+  ^bb0(%i: i32):
+    "sisal.yield"(%i) : (i32) -> ()
+  }) : (i32, i32) -> f32
+  return %max : f32
+}
+
+// -----
+
+func.func @wrong_least_index(%n: i32) -> i32 {
+  // expected-error @+1 {{body must take one i32 logical index}}
+  %min = "sisal.ordered_least"(%n, %n) ({
+  ^bb0(%i: i64):
+    "sisal.yield"(%n) : (i32) -> ()
+  }) : (i32, i32) -> i32
+  return %min : i32
+}

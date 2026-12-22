@@ -56,6 +56,7 @@ struct Block {
 };
 struct Range {
   Value index, lower, upper;
+  LoopReturn returns;
   Block body;
 };
 struct Conditional {

@@ -332,8 +332,14 @@ private:
       } else {
         expect("value");
         expect("of");
-        expect("sum");
-        returns = LoopReturn::Sum;
+        if (take("sum"))
+          returns = LoopReturn::Sum;
+        else if (take("greatest"))
+          returns = LoopReturn::Greatest;
+        else if (take("least"))
+          returns = LoopReturn::Least;
+        else
+          unexpected("'sum', 'greatest' or 'least'");
       }
       auto term = expression();
       expect("end");

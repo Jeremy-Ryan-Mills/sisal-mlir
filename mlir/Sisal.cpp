@@ -16,14 +16,15 @@ struct SisalInlinerInterface : DialectInlinerInterface {
                        IRMapping &) const override {
     // Range bodies are single-block regions. Inline at the call site so checked
     // reads and allocations retain their original execution order and scope.
-    return isa<sisal::ArrayOfOp, sisal::OrderedSumOp>(dest->getParentOp()) &&
+    return isa<sisal::ArrayOfOp, sisal::OrderedSumOp, sisal::OrderedGreatestOp,
+               sisal::OrderedLeastOp>(dest->getParentOp()) &&
            llvm::hasSingleElement(*source);
   }
 
   bool isLegalToInline(Operation *op, Region *, bool,
                        IRMapping &) const override {
-    return isa<sisal::ArrayOfOp, sisal::OrderedSumOp, sisal::LoadOp,
-               sisal::YieldOp>(op);
+    return isa<sisal::ArrayOfOp, sisal::OrderedSumOp, sisal::OrderedGreatestOp,
+               sisal::OrderedLeastOp, sisal::LoadOp, sisal::YieldOp>(op);
   }
 };
 } // namespace
@@ -50,6 +51,14 @@ static LogicalResult verifyRangeBody(Operation *op, Block &body, Type element) {
 
 LogicalResult sisal::OrderedSumOp::verifyRegions() {
   return verifyRangeBody(*this, getBody().front(), getSum().getType());
+}
+
+LogicalResult sisal::OrderedGreatestOp::verifyRegions() {
+  return verifyRangeBody(*this, getBody().front(), getGreatest().getType());
+}
+
+LogicalResult sisal::OrderedLeastOp::verifyRegions() {
+  return verifyRangeBody(*this, getBody().front(), getLeast().getType());
 }
 
 LogicalResult sisal::ArrayOfOp::verify() {

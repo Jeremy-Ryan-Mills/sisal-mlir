@@ -275,20 +275,29 @@ private:
       }
       auto term = expression(*loop.term, body);
       scopes.pop_back();
-      if (term.type.array)
-        throw Diagnostic(
-            loop.term->start,
-            loop.returns == LoopReturn::Sum
-                ? "sum requires a scalar term"
-                : "array of requires a scalar element in this rank-one subset");
-      if (term.type.scalar == Scalar::Boolean)
-        throw Diagnostic(loop.term->start,
-                         loop.returns == LoopReturn::Sum
-                             ? "sum requires a numeric term"
-                             : "this subset supports numeric array elements");
+      if (loop.returns == LoopReturn::Array) {
+        if (term.type.array)
+          throw Diagnostic(
+              loop.term->start,
+              "array of requires a scalar element in this rank-one subset");
+        if (term.type.scalar == Scalar::Boolean)
+          throw Diagnostic(loop.term->start,
+                           "this subset supports numeric array elements");
+      } else {
+        std::string reduction = loop.returns == LoopReturn::Sum ? "sum"
+                                : loop.returns == LoopReturn::Greatest
+                                    ? "greatest"
+                                    : "least";
+        if (term.type.array)
+          throw Diagnostic(loop.term->start,
+                           reduction + " requires a scalar term");
+        if (term.type.scalar == Scalar::Boolean)
+          throw Diagnostic(loop.term->start,
+                           reduction + " requires a numeric term");
+      }
       type = {term.type.scalar, loop.returns == LoopReturn::Array};
-      operation = std::make_unique<ir::Range>(
-          ir::Range{index, lower, upper, {std::move(body), term}});
+      operation = std::make_unique<ir::Range>(ir::Range{
+          index, lower, upper, loop.returns, {std::move(body), term}});
     }
     auto result = value(type);
     block.push_back({result, expr.start, std::move(operation)});

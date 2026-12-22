@@ -211,27 +211,34 @@ private:
   }
 
   Value range(Location loc, ir::Value result, const ir::Range &range) {
-    Region *body;
-    Value value;
-    if (result.type.array) {
-      auto op = builder.create<ArrayOfOp>(loc, type(result.type),
-                                          builder.getI32Type(),
-                                          get(range.lower), get(range.upper));
-      arrays[result.id] = {op.getArray(), op.getOrigin()};
-      value = op.getArray();
-      body = &op.getBody();
-    } else {
-      auto op = builder.create<OrderedSumOp>(
-          loc, type(result.type), get(range.lower), get(range.upper));
-      value = op.getSum();
-      body = &op.getBody();
+    Value lower = get(range.lower), upper = get(range.upper);
+    Type resultType = type(result.type);
+    auto emitBody = [&](auto op) -> Value {
+      OpBuilder::InsertionGuard guard(builder);
+      auto *entry = builder.createBlock(&op.getBody());
+      values[range.index.id] = entry->addArgument(builder.getI32Type(), loc);
+      Value term = block(range.body);
+      builder.create<YieldOp>(loc, term);
+      return op->getResult(0);
+    };
+    switch (range.returns) {
+    case LoopReturn::Array: {
+      auto array = builder.create<ArrayOfOp>(
+          loc, resultType, builder.getI32Type(), lower, upper);
+      arrays[result.id] = {array.getArray(), array.getOrigin()};
+      return emitBody(array);
     }
-    OpBuilder::InsertionGuard guard(builder);
-    auto *entry = builder.createBlock(body);
-    values[range.index.id] = entry->addArgument(builder.getI32Type(), loc);
-    Value term = block(range.body);
-    builder.create<YieldOp>(loc, term);
-    return value;
+    case LoopReturn::Sum:
+      return emitBody(
+          builder.create<OrderedSumOp>(loc, resultType, lower, upper));
+    case LoopReturn::Greatest:
+      return emitBody(
+          builder.create<OrderedGreatestOp>(loc, resultType, lower, upper));
+    case LoopReturn::Least:
+      return emitBody(
+          builder.create<OrderedLeastOp>(loc, resultType, lower, upper));
+    }
+    llvm_unreachable("unknown loop return");
   }
 
   Value block(const ir::Block &block) {

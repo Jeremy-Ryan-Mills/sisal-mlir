@@ -44,7 +44,7 @@ for mode in -O0 -O1; do
             fusion-trap-order call-bounds call-overflow conditional-overflow \
             conditional-bounds guarded-sum-bounds factorial-overflow helper-bounds \
             inlined-trap-order negate-overflow divide-zero divide-negative-zero \
-            divide-overflow scaled-sum-zero; do
+            divide-overflow scaled-sum-zero greatest-bounds; do
             status=0
             "$work/host" "$case" > "$work/trap.log" 2>&1 || status=$?
             # The LLVM lowering of cf.assert calls abort (SIGABRT = 6 on Linux).
@@ -54,7 +54,7 @@ for mode in -O0 -O1; do
                 exit 1
             fi
             case "$case" in
-            fusion-trap-order|inlined-trap-order)
+            fusion-trap-order|inlined-trap-order|greatest-bounds)
                 grep -F "array index out of bounds" "$work/trap.log" > /dev/null
                 ;;
             divide-zero|divide-negative-zero|scaled-sum-zero)

@@ -5,6 +5,7 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Pass/Pass.h"
+#include <limits>
 
 using namespace mlir;
 
@@ -44,18 +45,48 @@ Value checkedAdd(OpBuilder &b, Location loc, Value lhs, Value rhs) {
   return sum;
 }
 
-void lowerSum(IRRewriter &rewriter, sisal::OrderedSumOp op) {
+Value reductionIdentity(OpBuilder &builder, Operation *op) {
+  auto loc = op->getLoc();
+  Type type = op->getResult(0).getType();
+  if (isa<sisal::OrderedSumOp>(op))
+    return builder.create<arith::ConstantOp>(loc, builder.getZeroAttr(type));
+  bool greatest = isa<sisal::OrderedGreatestOp>(op);
+  if (type.isF32()) {
+    auto infinity =
+        llvm::APFloat::getInf(llvm::APFloat::IEEEsingle(), greatest);
+    return builder.create<arith::ConstantFloatOp>(loc, infinity,
+                                                  builder.getF32Type());
+  }
+  int32_t limit = greatest ? std::numeric_limits<int32_t>::min()
+                           : std::numeric_limits<int32_t>::max();
+  return builder.create<arith::ConstantIntOp>(loc, limit, 32);
+}
+
+Value extremum(OpBuilder &builder, Location loc, Operation *op, Value current,
+               Value term) {
+  if (isa<sisal::OrderedGreatestOp>(op)) {
+    if (term.getType().isF32())
+      return builder.create<arith::MaximumFOp>(loc, current, term);
+    return builder.create<arith::MaxSIOp>(loc, current, term);
+  }
+  if (term.getType().isF32())
+    return builder.create<arith::MinimumFOp>(loc, current, term);
+  return builder.create<arith::MinSIOp>(loc, current, term);
+}
+
+template <typename Reduction>
+void lowerReduction(IRRewriter &rewriter, Reduction op) {
   Location loc = op.getLoc();
   Bounds bounds = widenBounds(rewriter, loc, op.getLower(), op.getUpper());
-  Type type = op.getSum().getType();
-  Value zero =
-      rewriter.create<arith::ConstantOp>(loc, rewriter.getZeroAttr(type));
+  Value initial = reductionIdentity(rewriter, op);
   auto loop = rewriter.create<scf::ForOp>(
-      loc, bounds.lower, bounds.end, bounds.step, ValueRange{zero},
+      loc, bounds.lower, bounds.end, bounds.step, ValueRange{initial},
       [&](OpBuilder &b, Location loc, Value iv, ValueRange args) {
         Value term = inlineTerm(rewriter, b, loc, op.getBody().front(), iv);
         Value next;
-        if (type.isF32()) {
+        if (!isa<sisal::OrderedSumOp>(op.getOperation())) {
+          next = extremum(b, loc, op, args.front(), term);
+        } else if (term.getType().isF32()) {
           // Starting the fold with the first term preserves singleton -0.0.
           Value sum = b.create<arith::AddFOp>(loc, args.front(), term);
           Value first = b.create<arith::CmpIOp>(loc, arith::CmpIPredicate::eq,
@@ -154,7 +185,13 @@ struct LowerToSCFPass : PassWrapper<LowerToSCFPass, OperationPass<ModuleOp>> {
         lowerLoad(rewriter, load);
       } else if (auto sum = dyn_cast<sisal::OrderedSumOp>(op)) {
         rewriter.setInsertionPoint(op);
-        lowerSum(rewriter, sum);
+        lowerReduction(rewriter, sum);
+      } else if (auto greatest = dyn_cast<sisal::OrderedGreatestOp>(op)) {
+        rewriter.setInsertionPoint(op);
+        lowerReduction(rewriter, greatest);
+      } else if (auto least = dyn_cast<sisal::OrderedLeastOp>(op)) {
+        rewriter.setInsertionPoint(op);
+        lowerReduction(rewriter, least);
       }
     });
   }

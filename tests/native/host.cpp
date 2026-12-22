@@ -52,7 +52,11 @@ int main(int argc, char **argv) {
       dot({1.0}, min, {1.0}, 1, 1);
     else if (test == "sum-overflow")
       _mlir_ciface_sisal_range_sum(max - 1, max);
-    else if (test == "negate-overflow")
+    else if (test == "greatest-bounds") {
+      std::vector<float> values{1.0F};
+      auto array = arrayView(values);
+      _mlir_ciface_sisal_vector_greatest(&array, -1, -1, 0);
+    } else if (test == "negate-overflow")
       _mlir_ciface_sisal_negate_integer(min);
     else if (test == "product-overflow")
       _mlir_ciface_sisal_arithmetic(0, min);
@@ -129,6 +133,12 @@ int main(int argc, char **argv) {
   equal(_mlir_ciface_sisal_range_sum(max, max), max);
   equal(_mlir_ciface_sisal_range_sum(min, min), min);
   equal(_mlir_ciface_sisal_range_sum(0, -1), 0);
+  equal(_mlir_ciface_sisal_range_greatest(-6, -2), -2);
+  equal(_mlir_ciface_sisal_range_least(2, 6), 2);
+  equal(_mlir_ciface_sisal_range_greatest(max - 1, max), max);
+  equal(_mlir_ciface_sisal_range_least(min, min + 1), min);
+  equal(_mlir_ciface_sisal_range_greatest(max, min), min);
+  equal(_mlir_ciface_sisal_range_least(max, min), max);
   equal(_mlir_ciface_sisal_nested(2), 54);
   equal(_mlir_ciface_sisal_arithmetic(3, 4), -4);
   equal(_mlir_ciface_sisal_constant(), -12.5F);
@@ -186,6 +196,30 @@ int main(int argc, char **argv) {
             comparisonMask(left, right));
   float nan = std::numeric_limits<float>::quiet_NaN();
   float infinity = std::numeric_limits<float>::infinity();
+  std::vector<float> extrema{nan,  -infinity, -8.0F,    -2.0F,
+                             4.0F, 7.0F,      infinity, nan};
+  auto extremes = arrayView(extrema);
+  equal(_mlir_ciface_sisal_vector_greatest(&extremes, -4, -2, -1), -2.0F);
+  equal(_mlir_ciface_sisal_vector_least(&extremes, -4, 0, 1), 4.0F);
+  equal(_mlir_ciface_sisal_vector_greatest(&extremes, -4, -3, 2), infinity);
+  equal(_mlir_ciface_sisal_vector_least(&extremes, -4, -3, 2), -infinity);
+  equal(_mlir_ciface_sisal_vector_greatest(&extremes, -4, max, min), -infinity);
+  equal(_mlir_ciface_sisal_vector_least(&extremes, -4, max, min), infinity);
+  for (auto reduce :
+       {_mlir_ciface_sisal_vector_greatest, _mlir_ciface_sisal_vector_least}) {
+    equal(std::isnan(reduce(&extremes, -4, -4, 0)), true);
+    equal(std::isnan(reduce(&extremes, -4, 0, 3)), true);
+  }
+  std::vector<float> signs{-0.0F, 0.0F, -0.0F};
+  auto signedZeros = arrayView(signs);
+  for (int32_t start : {0, 1}) {
+    equal(std::signbit(_mlir_ciface_sisal_vector_greatest(&signedZeros, 0,
+                                                          start, start + 1)),
+          false);
+    equal(std::signbit(_mlir_ciface_sisal_vector_least(&signedZeros, 0, start,
+                                                       start + 1)),
+          true);
+  }
   equal(_mlir_ciface_sisal_divide(1.0F, 3.0F), 1.0F / 3.0F);
   equal(_mlir_ciface_sisal_divide(infinity, -2.0F), -infinity);
   equal(std::isnan(_mlir_ciface_sisal_divide(1.0F, nan)), true);

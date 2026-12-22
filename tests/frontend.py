@@ -284,6 +284,25 @@ class FrontendTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("numeric array elements", result.stderr)
 
+    def test_extrema(self):
+        def program(name, term):
+            return ("function f(a: array [real]; lo, hi: integer returns real)\n"
+                    f"  for i in lo, hi returns value of {name} {term} end for end function")
+
+        for name, operation in [("greatest", "arith.maximumf"), ("least", "arith.minimumf")]:
+            result = invoke(["--emit-sisal", "-"], program(name, "a[i]"))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f'"sisal.ordered_{name}"', result.stdout)
+            result = invoke(["-O1", "--emit-mlir", "-"], program(name, "a[i]"))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(operation, result.stdout)
+            self.assertIn('loc("-":2:3)', result.stdout)
+            for term, message in [("a", "a scalar term"), ("true", "a numeric term")]:
+                result = invoke(["--emit-llvm", "-"], program(name, term))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{name} requires {message}", result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def test_real_division(self):
         source = ("function f(a: array [real]; n: integer; y: real returns real)\n"
                   "let b := for i in 1,n returns array of a[i] / y end for\n"

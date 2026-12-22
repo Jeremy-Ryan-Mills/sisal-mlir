@@ -66,7 +66,7 @@ struct Let {
   std::vector<Binding> bindings;
   ExprPtr body;
 };
-enum class LoopReturn { Sum, Array };
+enum class LoopReturn { Sum, Greatest, Least, Array };
 struct For {
   Name index;
   ExprPtr lower, upper;

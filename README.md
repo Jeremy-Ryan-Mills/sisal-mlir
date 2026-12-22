@@ -19,7 +19,9 @@ cc -std=c11 -I build examples/squared_distance.c build/squared-distance.o -o bui
 build/squared-distance
 ```
 
-The compiler supports `integer` (i32), `real` (f32), `boolean`, type aliases, rank-one arrays with explicit lower bounds, and inclusive loops with `value of sum`. The CPU backend sums in source order. Out-of-bounds reads and integer overflow abort the native call. Scalar `if`/`elseif`/`else` expressions evaluate only the selected branch; [ReLU sum](examples/relu_sum.sis) demonstrates comparisons and conditional calls. Unary negation, boolean literals, comparisons, and boolean `~` are supported; boolean arrays and `&`/`|` are not yet implemented.
+The compiler supports `integer` (i32), `real` (f32), `boolean`, type aliases, rank-one arrays with explicit lower bounds, and inclusive loops. Out-of-bounds reads and integer overflow abort the native call. Scalar `if`/`elseif`/`else` expressions evaluate only the selected branch. [ReLU sum](examples/relu_sum.sis) demonstrates comparisons and conditional calls. Unary negation, boolean literals, comparisons, and boolean `~` are supported. Boolean arrays and `&`/`|` are not yet implemented.
+
+Numeric loops support `returns value of sum`, `greatest` and `least` in source order. An empty sum returns zero. Empty real extrema use the [SISAL 1.2 identities](https://kestrel.nmt.edu/~raymond/software/sisal/SisalManual.pdf#page=59) of negative infinity for `greatest` and positive infinity for `least`. For i32 the subset uses `INT32_MIN` and `INT32_MAX`, respectively. Real extrema propagate NaNs and order −0.0 below +0.0.
 
 The subset accepts `/` only between two `real` operands. It has the same precedence as `*` and groups left to right. The CPU backend maps [SISAL 1.2 §5.5](https://kestrel.nmt.edu/~raymond/software/sisal/SisalManual.pdf#page=27) division errors to a native abort for either sign of a zero divisor or an f32 quotient that overflows to infinity. Nonzero divisors with NaN or infinite inputs follow IEEE arithmetic.
 

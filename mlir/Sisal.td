@@ -34,8 +34,19 @@ def Sisal_OrderedSumOp : Sisal_RangeOp<"ordered_sum"> {
   let results = (outs Sisal_Scalar:$sum);
 }
 
+def Sisal_OrderedGreatestOp : Sisal_RangeOp<"ordered_greatest"> {
+  let summary = "Ordered maximum with negative infinity or INT32_MIN as identity";
+  let results = (outs Sisal_Scalar:$greatest);
+}
+
+def Sisal_OrderedLeastOp : Sisal_RangeOp<"ordered_least"> {
+  let summary = "Ordered minimum with positive infinity or INT32_MAX as identity";
+  let results = (outs Sisal_Scalar:$least);
+}
+
 def Sisal_YieldOp : Op<Sisal_Dialect, "yield",
-    [Terminator, ParentOneOf<["ArrayOfOp", "OrderedSumOp"]>]> {
+    [Terminator, ParentOneOf<["ArrayOfOp", "OrderedSumOp",
+                              "OrderedGreatestOp", "OrderedLeastOp"]>]> {
   let summary = "Return the scalar term for one range iteration";
   let arguments = (ins Sisal_Scalar:$value);
 }

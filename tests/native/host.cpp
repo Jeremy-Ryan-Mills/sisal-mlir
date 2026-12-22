@@ -36,6 +36,49 @@ template <typename T> static int32_t comparisonMask(T left, T right) {
          (left > right ? 16 : 0) + (left >= right ? 32 : 0);
 }
 
+static void checkArrayResults() {
+  std::vector<float> inputs{99.0F, -3.0F, 2.0F, -0.0F};
+  auto view = arrayView(inputs);
+  sisal_result_f32 result;
+  _mlir_ciface_sisal_relu_vector(&result, &view, -3, -2, 0);
+  equal(result.origin, -2);
+  equal(result.array.length, int64_t{3});
+  equal(result.array.offset, int64_t{0});
+  equal(result.array.stride, int64_t{1});
+  equal(result.array.aligned[0], 0.0F);
+  equal(result.array.aligned[1], 2.0F);
+  equal(std::signbit(result.array.aligned[2]), false);
+  sisal_release_f32(&result);
+
+  _mlir_ciface_sisal_relu_vector(&result, &view, -3, 9, 8);
+  equal(result.array.length, int64_t{0});
+  equal(result.origin, 1);
+  sisal_release_f32(&result);
+
+  _mlir_ciface_sisal_copy_vector(&result, &view, -3);
+  inputs[0] = -1.0F;
+  equal(result.origin, -3);
+  equal(result.array.length, int64_t{4});
+  equal(result.array.aligned[0], 99.0F);
+  sisal_release_f32(&result);
+
+  sisal_array_f32 empty{nullptr, nullptr, 0, 0, 1};
+  _mlir_ciface_sisal_copy_vector(&result, &empty, -7);
+  equal(result.array.length, int64_t{0});
+  equal(result.origin, -7);
+  sisal_release_f32(&result);
+
+  sisal_result_i32 indices;
+  constexpr int32_t last = std::numeric_limits<int32_t>::max();
+  _mlir_ciface_sisal_make_indices(&indices, last, last);
+  equal(indices.origin, last);
+  equal(indices.array.length, int64_t{1});
+  equal(indices.array.aligned[0], last);
+  sisal_release_i32(&indices);
+  equal(_mlir_ciface_sisal_index_at(-1), -1);
+  equal(_mlir_ciface_sisal_repeated_copy(1024), 4096.0F);
+}
+
 int main(int argc, char **argv) {
   constexpr int32_t min = std::numeric_limits<int32_t>::min();
   constexpr int32_t max = std::numeric_limits<int32_t>::max();
@@ -98,7 +141,16 @@ int main(int argc, char **argv) {
       _mlir_ciface_sisal_range_element(-2, 0, 1);
     else if (test == "array-empty")
       _mlir_ciface_sisal_range_element(9, 8, 1);
-    else if (test == "array-allocation")
+    else if (test == "returned-array-bounds")
+      _mlir_ciface_sisal_index_at(1);
+    else if (test == "negative-length" || test == "copy-size-overflow") {
+      float element = 1.0F;
+      int64_t length = test == "negative-length" ? -1 : int64_t{1} << 62;
+      sisal_array_f32 invalid{&element, &element, 0, length, 1};
+      sisal_result_f32 result;
+      _mlir_ciface_sisal_copy_vector(&result, &invalid, 1);
+      sisal_release_f32(&result);
+    } else if (test == "array-allocation")
       _mlir_ciface_sisal_range_element(min, max, 0);
     else if (test == "fused-source-bounds" || test == "fusion-trap-order" ||
              test == "inlined-trap-order") {
@@ -117,6 +169,7 @@ int main(int argc, char **argv) {
     return 0;
   }
 
+  checkArrayResults();
   equal(dot({99.0, 2.0, 3.0, 99.0}, 0, {4.0, 5.0, 99.0}, 1, 2), 23.0F);
   equal(dot({}, 1, {}, 1, 0), 0.0F);
   float negativeZero = dot({-0.0}, 1, {1.0}, 1, 1);

@@ -12,6 +12,7 @@ def invoke(args, source=""):
 
 ACCEPTED = [
     "function f(x: integer returns integer) -x end function",
+    "function f(returns array [integer]) for i in 1, 2 returns array of i end for end function",
     (
         "% a comment with λ\nTYPE V = array [integer]; type W = V;\n    FUNCTION F(A : "
         "W; n : INTEGER RETURNS integer)\n      FOR i IN -1, N\n        x := a[I]; y :="
@@ -142,11 +143,8 @@ REJECTED = [
         "2 returns array of a end for in 0. end let\n            end function",
         "array of requires a scalar element",
     ),
-    (
-        "function f(returns array [integer]) for i in 1, 2 returns array of i end for"
-        " end function",
-        "this subset supports scalar function results",
-    ),
+    ("function f(returns array [integer]) 1 end function",
+     "function result requires array [integer], found integer"),
     (
         "function f(returns integer) for i in 1, 2 returns array of i end for end "
         "function",
@@ -351,6 +349,37 @@ class FrontendTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count("scf.for "), 1)
         self.assertNotIn("memref.alloc", result.stdout)
+
+    def test_array_results(self):
+        source = ("function build(returns array [integer]) "
+                  "for i in -2,0 returns array of i end for end function\n"
+                  "function read(returns integer) let a := build() in a[-1] end let end function")
+        header = invoke(["--emit-header", "-"], source)
+        self.assertEqual(header.returncode, 0, header.stderr)
+        self.assertIn("void _mlir_ciface_sisal_build(sisal_result_i32 *result);", header.stdout)
+        self.assertIn("int32_t _mlir_ciface_sisal_read(void);", header.stdout)
+        for mode in ["-O0", "-O1"]:
+            result = invoke([mode, "--emit-mlir", "examples/relu.sis"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("-> (memref<?xf32>, i32)", result.stdout)
+            self.assertEqual(result.stdout.count("memref.alloc("), 1)
+            self.assertNotIn("memref.dealloc", result.stdout)
+            self.assertNotIn("memref.copy", result.stdout)
+            result = invoke([mode, "--emit-mlir", "-"], source)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            build, read = result.stdout.split("func.func @sisal_read(")
+            self.assertNotIn("memref.dealloc", build)
+            self.assertEqual(read.count("memref.dealloc"), 1)
+        for body, message in [
+            ("function f(returns array [real]) build() end function",
+             "function result requires array [real], found array [integer]"),
+            ("function f(returns real) build() end function",
+             "function result requires real, found array [integer]"),
+        ]:
+            failure = invoke(["--emit-obj", "-"], source + "\n" + body)
+            self.assertNotEqual(failure.returncode, 0)
+            self.assertEqual(failure.stdout, "")
+            self.assertIn(message, failure.stderr)
 
     def test_c_header(self):
         source = ("function mixed(a:array [real];n:integer;b:array [integer];flag:boolean returns boolean) flag end function "

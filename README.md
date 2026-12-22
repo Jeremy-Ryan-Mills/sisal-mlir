@@ -25,11 +25,26 @@ Numeric loops support `returns value of sum`, `greatest` and `least` in source o
 
 The subset accepts `/` only between two `real` operands. It has the same precedence as `*` and groups left to right. The CPU backend maps [SISAL 1.2 §5.5](https://kestrel.nmt.edu/~raymond/software/sisal/SisalManual.pdf#page=27) division errors to a native abort for either sign of a zero divisor or an f32 quotient that overflows to infinity. Nonzero divisors with NaN or infinite inputs follow IEEE arithmetic.
 
-The [squared-distance example](examples/squared_distance.sis) uses `let` and `returns array of` to build a temporary array of differences, then sums their squares in a second loop. Nonempty arrays inherit the range’s lower bound. Functions return scalars and accept scalar or array arguments. Calls support recursion; declare later functions with `forward function` headers after type aliases, following [SISAL’s declaration rules](https://kestrel.nmt.edu/~raymond/software/sisal/tutorial/14.Funcs.progs.html).
+The [squared-distance example](examples/squared_distance.sis) uses `let` and `returns array of` to build a temporary array of differences, then sums their squares in a second loop. A nonempty array inherits the range’s lower bound. An empty range produces an array with origin 1. Functions accept scalar or array arguments and return one scalar or numeric vector. Conditional expressions still require scalar branches. Calls support recursion. Declare later functions with `forward function` headers after type aliases, following [SISAL’s declaration rules](https://kestrel.nmt.edu/~raymond/software/sisal/tutorial/14.Funcs.progs.html).
 
 Use `sisalc -O1 --emit-mlir` to inline function calls and fuse eligible array producers into ordered real reductions. Squared distance becomes one loop with no temporary array. Fusion preserves checked source reads and floating-point order. The default `-O0` keeps the two-loop baseline.
 
 The [ReLU array example](examples/relu_array_sum.sis) applies a conditional to each element before summing. At `-O1` the compiler fuses both loops while keeping any branch-local reads inside their guards.
+
+## Array results from C and C++
+
+The generated header passes a writable result pointer first for functions such as [vector ReLU](examples/relu.sis). Inputs remain borrowed for the duration of the call. Each result owns contiguous storage and carries its logical lower bound separately. Returning an input copies its storage and preserves its origin. Pass `&result.array` and `result.origin` to reuse the vector in another call.
+
+```c
+float values[] = {-1.0f, 2.0f, 3.0f};
+sisal_array_f32 input = {values, values, 0, 3, 1};
+sisal_result_f32 result;
+_mlir_ciface_sisal_relu_vector(&result, &input, -1, -1, 1);
+// result.origin is -1 and result.array.aligned[0] is 0.0f.
+sisal_release_f32(&result);
+```
+
+Release every result exactly once, including empty results. Use `sisal_release_i32` for an integer vector. Copying the C structure shares the same allocation.
 
 ## Development
 

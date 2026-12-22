@@ -2,6 +2,7 @@ type Numbers = array [real];
 
 forward function later(x: integer returns integer)
 forward function mutual_b(n: integer returns integer)
+forward function make_indices(lo, hi: integer returns array [integer])
 
 function call_forward(returns integer)
     later(3)
@@ -21,6 +22,30 @@ end function
 
 function sum_vector(a: Numbers; lo, hi: integer returns real)
     for i in lo, hi returns value of sum a[i] end for
+end function
+
+function indices(returns array [integer])
+    make_indices(-2, 0)
+end function
+
+function make_indices(lo, hi: integer returns array [integer])
+    let values := for i in lo, hi returns array of i end for;
+        alias := values
+    in alias end let
+end function
+
+function index_at(k: integer returns integer)
+    let a := indices() in a[k] end let
+end function
+
+function copy_vector(a: Numbers returns Numbers)
+    let alias := a in alias end let
+end function
+
+function repeated_copy(n: integer returns real)
+    for i in 1, n
+        a := copy_vector(for j in -2, 0 returns array of 1.0 end for)
+    returns value of sum sum_vector(a, -2, 0) + a[-1] end for
 end function
 
 function call_borrowed(a: Numbers; lo, hi: integer returns real)

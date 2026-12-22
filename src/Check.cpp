@@ -66,11 +66,7 @@ Signature resolveSignature(const FunctionHeader &header,
       parameters.push_back(type);
     }
   }
-  auto result = resolve(header.result, aliases);
-  if (result.array)
-    throw Diagnostic(header.name.start,
-                     "this subset supports scalar function results");
-  return {std::move(parameters), result};
+  return {std::move(parameters), resolve(header.result, aliases)};
 }
 
 class Checker {

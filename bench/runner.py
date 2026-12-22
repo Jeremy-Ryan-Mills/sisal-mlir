@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from functools import partial
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FLOAT_POINTER = ctypes.POINTER(ctypes.c_float)
@@ -32,7 +33,12 @@ def run(command, **kwargs):
     return subprocess.run(command, check=True, capture_output=True, text=True, **kwargs)
 
 
-def compile_kernel(compiler, mode, directory, source, symbol, array_count):
+def vector_arguments(array_count):
+    """Each borrowed descriptor has an origin, followed by the shared range."""
+    return [ctypes.POINTER(Vector), ctypes.c_int32] * array_count + [ctypes.c_int32, ctypes.c_int32]
+
+
+def compile_kernel(compiler, mode, directory, source, symbol):
     object_path = directory / f"{mode}.o"
     library = directory / f"{mode}.so"
     started = time.perf_counter()
@@ -50,14 +56,11 @@ def compile_kernel(compiler, mode, directory, source, symbol, array_count):
     # Keep each library alive for the lifetime of its callable.
     loaded = ctypes.CDLL(str(library))
     function = getattr(loaded, "_mlir_ciface_sisal_" + symbol)
-    # Each descriptor is followed by its logical origin, then the shared range.
-    array_arg = [ctypes.POINTER(Vector), ctypes.c_int32]
-    function.argtypes = array_arg * array_count + [ctypes.c_int32, ctypes.c_int32]
-    function.restype = ctypes.c_float
     return loaded, function, {
         "compile_seconds": elapsed,
         "loops": module.count("scf.for "),
-        "temporary_arrays": module.count("memref.alloc("),
+        "allocated_arrays": module.count("memref.alloc("),
+        "temporary_arrays": module.count("memref.dealloc "),
         "sisal_calls": module.count("call @sisal_"),
     }
 
@@ -69,7 +72,7 @@ def ordered_sum(terms):
     return total
 
 
-def measure(functions, length, samples, inputs, reference):
+def measure(functions, length, samples, inputs, prepare):
     started = time.perf_counter()
     arrays = inputs(length)
     setup_seconds = time.perf_counter() - started
@@ -78,25 +81,22 @@ def measure(functions, length, samples, inputs, reference):
         vector = Vector(values, values, 0, length, 1)
         array_arguments.extend((ctypes.byref(vector), 1))
     arguments = (*array_arguments, 1, length)
-    expected = struct.pack("f", reference(*arrays))
-    for mode, function in functions.items():
-        actual = function(*arguments)
-        if struct.pack("f", actual) != expected:
-            raise RuntimeError(f"{mode} disagrees with the ordered f32 reference at length {length}")
+    calls, validation = prepare(functions, arrays, arguments)
+    for call in calls.values():
         for _ in range(3):
-            function(*arguments)
+            call()
 
     iterations = max(1, min(1000, 1_000_000 // length))
-    times = {mode: [] for mode in functions}
-    modes = list(functions)
+    times = {mode: [] for mode in calls}
+    modes = list(calls)
     for sample in range(samples):
         # Alternate modes to reduce systematic thermal and scheduling bias.
         order = modes if sample % 2 == 0 else reversed(modes)
         for mode in order:
-            function = functions[mode]
+            call = calls[mode]
             started = time.perf_counter_ns()
             for _ in range(iterations):
-                function(*arguments)
+                call()
             times[mode].append((time.perf_counter_ns() - started) / iterations)
     results = {
         mode: {"median_ns": statistics.median(values), "samples_ns": values}
@@ -106,6 +106,7 @@ def measure(functions, length, samples, inputs, reference):
         "length": length,
         "input_setup_seconds": setup_seconds,
         "iterations_per_sample": iterations,
+        **validation,
         "execution": results,
         "baseline_over_fused": results["O0"]["median_ns"] / results["O1"]["median_ns"],
     }
@@ -136,8 +137,8 @@ def parse_arguments(description, variants):
     return args
 
 
-def run_benchmark(description, variants, array_count, inputs, reference):
-    """Compare two optimization levels for an ordered f32 reduction."""
+def run_benchmark(description, variants, inputs, prepare, *, timing_scope, correctness):
+    """Prepare validates each size and returns zero-argument calls and any error metrics."""
     args = parse_arguments(description, variants)
     compiler = args.compiler
     filename, symbol = variants[args.kernel]
@@ -145,11 +146,11 @@ def run_benchmark(description, variants, array_count, inputs, reference):
     try:
         with tempfile.TemporaryDirectory(prefix="sisal-bench-") as directory:
             kernels = {
-                mode: compile_kernel(compiler, mode, pathlib.Path(directory), source, symbol, array_count)
+                mode: compile_kernel(compiler, mode, pathlib.Path(directory), source, symbol)
                 for mode in ["O0", "O1"]
             }
             functions = {mode: kernel[1] for mode, kernel in kernels.items()}
-            measurements = [measure(functions, size, args.samples, inputs, reference) for size in args.sizes]
+            measurements = [measure(functions, size, args.samples, inputs, prepare) for size in args.sizes]
         report = {
             "kernel": args.kernel,
             "kernel_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
@@ -164,8 +165,8 @@ def run_benchmark(description, variants, array_count, inputs, reference):
                                for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines()
                                if line.startswith("model name")), None),
             "llvm_codegen_optimization": 3,
-            "timing_scope": "Warmed host execution including ctypes call overhead; setup and compilation excluded",
-            "correctness": "Bitwise agreement with an ordered f32 reference for each input size",
+            "timing_scope": timing_scope,
+            "correctness": correctness,
             "compilation": {mode: kernel[2] for mode, kernel in kernels.items()},
             "measurements": measurements,
         }
@@ -175,3 +176,25 @@ def run_benchmark(description, variants, array_count, inputs, reference):
         if isinstance(error, subprocess.CalledProcessError):
             print(error.stderr, file=sys.stderr)
         sys.exit(1)
+
+
+def run_reduction_benchmark(description, variants, inputs, reference):
+    def prepare(functions, arrays, arguments):
+        expected = struct.pack("f", reference(*arrays))
+        calls = {}
+        for mode, function in functions.items():
+            function.argtypes = vector_arguments(len(arrays))
+            function.restype = ctypes.c_float
+            call = partial(function, *arguments)
+            if struct.pack("f", call()) != expected:
+                raise RuntimeError(
+                    f"{mode} disagrees with the ordered f32 reference at length {len(arrays[0])}"
+                )
+            calls[mode] = call
+        return calls, {}
+
+    run_benchmark(
+        description, variants, inputs, prepare,
+        timing_scope="Warmed host execution including ctypes call overhead, excluding setup and compilation",
+        correctness="Bitwise agreement with an ordered f32 reference for each input size",
+    )

@@ -136,6 +136,42 @@ static void checkMath() {
   equal(_mlir_ciface_sisal_root_exp_sum(&view, 1, 3), 2.0F);
 }
 
+static void checkSoftmax() {
+  auto check = [](const std::vector<float> &logits, int32_t origin, int32_t lo,
+                  int32_t hi, const std::vector<double> &expected) {
+    auto view = arrayView(logits);
+    sisal_result_f32 result;
+    _mlir_ciface_sisal_softmax(&result, &view, origin, lo, hi);
+    equal(result.origin, expected.empty() ? 1 : lo);
+    equal(result.array.length, static_cast<int64_t>(expected.size()));
+    equal(result.array.offset, int64_t{0});
+    equal(result.array.stride, int64_t{1});
+    for (size_t i = 0; i < expected.size(); ++i) {
+      double actual = result.array.aligned[i];
+      if (std::isnan(expected[i]))
+        equal(std::isnan(actual), true);
+      else
+        equal(std::abs(actual - expected[i]) <= 2.0e-7 * expected[i], true);
+    }
+    sisal_release_f32(&result);
+  };
+
+  constexpr int32_t last = std::numeric_limits<int32_t>::max();
+  constexpr float infinity = std::numeric_limits<float>::infinity();
+  constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+  const double higher = 1.0 / (1.0 + std::exp(-1.0));
+  check({}, -4, -3, -4, {});
+  check({-1000.0F}, last, last, last, {1.0});
+  check({2000.0F, 1000.0F, 1001.0F, 2000.0F}, -3, -2, -1,
+        {1.0 - higher, higher});
+  check({-999.0F, -1000.0F}, 0, 0, 1, {higher, 1.0 - higher});
+  check({-1000.0F, 1000.0F, 1000.0F}, 1, 1, 3, {0.0, 0.5, 0.5});
+  check({-infinity, 1.0F}, 1, 1, 2, {0.0, 1.0});
+  check({-infinity, -infinity}, 1, 1, 2, {nan, nan});
+  check({1.0F, infinity}, 1, 1, 2, {nan, nan});
+  check({nan, 1.0F}, 1, 1, 2, {nan, nan});
+}
+
 int main(int argc, char **argv) {
   constexpr int32_t min = std::numeric_limits<int32_t>::min();
   constexpr int32_t max = std::numeric_limits<int32_t>::max();
@@ -170,6 +206,12 @@ int main(int argc, char **argv) {
       std::vector<float> values{1.0F};
       auto array = arrayView(values);
       _mlir_ciface_sisal_scaled_sum(&array, 1, 1, 0.0F);
+    } else if (test == "softmax-bounds") {
+      std::vector<float> logits{1.0F};
+      auto view = arrayView(logits);
+      sisal_result_f32 result;
+      _mlir_ciface_sisal_softmax(&result, &view, -1, -2, -1);
+      sisal_release_f32(&result);
     } else if (test == "map-trap-order" || test == "map-source-bounds") {
       std::vector<float> values{0.0F};
       auto array = arrayView(values);
@@ -239,6 +281,7 @@ int main(int argc, char **argv) {
   checkArrayResults();
   checkMapFusion();
   checkMath();
+  checkSoftmax();
   equal(dot({99.0, 2.0, 3.0, 99.0}, 0, {4.0, 5.0, 99.0}, 1, 2), 23.0F);
   equal(dot({}, 1, {}, 1, 0), 0.0F);
   float negativeZero = dot({-0.0}, 1, {1.0}, 1, 1);

@@ -2,7 +2,7 @@
 
 import ctypes
 
-from runner import ordered_sum, run_benchmark
+from runner import ordered_sum, run_reduction_benchmark
 
 
 def inputs(length):
@@ -18,4 +18,4 @@ def reference(values):
 
 if __name__ == "__main__":
     variants = {"relu": ("relu_array_sum.sis", "relu_array_sum")}
-    run_benchmark(__doc__, variants, array_count=1, inputs=inputs, reference=reference)
+    run_reduction_benchmark(__doc__, variants, inputs, reference)

@@ -29,6 +29,19 @@ function arithmetic(a, b : integer returns integer)
     a - b * 2 + 1
 end function
 
+function exponential(x: real returns real)
+    exp(x)
+end function
+
+function square_root(x: real returns real)
+    sqrt(x)
+end function
+
+function root_exp_sum(a: array [real]; n: integer returns real)
+    let b := for i in 1, n returns array of exp(a[i]) end for
+    in for i in 1, n returns value of sum sqrt(b[i]) end for end let
+end function
+
 function divide(x, y: real returns real)
     x / y
 end function

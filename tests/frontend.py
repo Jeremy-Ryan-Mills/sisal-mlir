@@ -282,6 +282,54 @@ class FrontendTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("numeric array elements", result.stderr)
 
+    def test_math_functions(self):
+        source = "function f(x: real returns real)\n  SQRT(Exp(x)) end function"
+        for mode in ["--emit-sisal", "--emit-mlir"]:
+            result = invoke([mode, "-"], source)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("math.exp", result.stdout)
+            self.assertIn("math.sqrt", result.stdout)
+            self.assertIn('loc("-":2:8)', result.stdout)
+            self.assertIn('loc("-":2:3)', result.stdout)
+        result = invoke(["--emit-llvm", "-"], source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("call float @llvm.exp.f32", result.stdout)
+        self.assertIn("call float @llvm.sqrt.f32", result.stdout)
+
+        source = ("function f(a: array [real]; n: integer returns real)\n"
+                  "let b := for i in 1,n returns array of exp(a[i]) end for\n"
+                  "in for i in 1,n returns value of sum sqrt(b[i]) end for end let end function")
+        result = invoke(["-O1", "--emit-mlir", "-"], source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("scf.for "), 1)
+        self.assertNotIn("memref.alloc(", result.stdout)
+
+    def test_user_math_functions_take_precedence(self):
+        source = ("forward function sqrt(x: integer returns integer)\n"
+                  "function exp(x: integer returns integer) x + 1 end function\n"
+                  "function f(returns integer) sqrt(exp(3)) end function\n"
+                  "function sqrt(x: integer returns integer) x * 2 end function")
+        result = invoke(["--emit-sisal", "-"], source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("call @sisal_exp", result.stdout)
+        self.assertIn("call @sisal_sqrt", result.stdout)
+        self.assertNotIn("math.", result.stdout)
+
+    def test_invalid_math_calls(self):
+        for expression, message in [
+            ("sqrt()", "expects 1 arguments, found 0"),
+            ("exp(1.0, 2.0)", "expects 1 arguments, found 2"),
+            ("sqrt(1)", "argument 1 to 'sqrt' requires real, found integer"),
+            ("exp(true)", "argument 1 to 'exp' requires real, found boolean"),
+            ("sqrt(a)", "argument 1 to 'sqrt' requires real, found array [real]"),
+        ]:
+            with self.subTest(expression=expression):
+                source = f"function f(a: array [real] returns real) {expression} end function"
+                result = invoke(["--emit-llvm", "-"], source)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(message, result.stderr)
+
     def test_extrema(self):
         def program(name, term):
             return ("function f(a: array [real]; lo, hi: integer returns real)\n"

@@ -5,6 +5,7 @@
 #include "llvm/Support/ErrorHandling.h"
 #include <charconv>
 #include <optional>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -54,6 +55,14 @@ struct Signature {
   std::vector<ir::Type> parameters;
   ir::Type result;
 };
+
+std::optional<ir::MathFunction> mathFunction(std::string_view name) {
+  if (name == "exp")
+    return ir::MathFunction::Exp;
+  if (name == "sqrt")
+    return ir::MathFunction::Sqrt;
+  return std::nullopt;
+}
 
 Signature resolveSignature(const FunctionHeader &header,
                            const Names<ir::Type> &aliases) {
@@ -168,12 +177,17 @@ private:
       operation = ir::Load{array, offset};
     } else if (auto call = std::get_if<Call>(&expr.kind)) {
       auto found = functions.find(call->function.text);
-      if (found == functions.end())
+      // A visible function definition or forward declaration takes precedence.
+      auto intrinsic = found == functions.end()
+                           ? mathFunction(call->function.text)
+                           : std::nullopt;
+      if (found == functions.end() && !intrinsic)
         throw Diagnostic(
             call->function.start,
             "unknown function '" + call->function.text +
                 "'; define it before use or add a forward declaration");
-      const auto &signature = found->second;
+      static const Signature mathSignature{{{Scalar::Real}}, {Scalar::Real}};
+      const auto &signature = intrinsic ? mathSignature : found->second;
       if (call->arguments.size() != signature.parameters.size())
         throw Diagnostic(call->function.start,
                          "function '" + call->function.text + "' expects " +
@@ -187,7 +201,10 @@ private:
                                    "argument " + std::to_string(i + 1) +
                                        " to '" + call->function.text + "'"));
       type = signature.result;
-      operation = ir::Call{call->function.text, std::move(arguments)};
+      if (intrinsic)
+        operation = ir::MathCall{*intrinsic, arguments.front()};
+      else
+        operation = ir::Call{call->function.text, std::move(arguments)};
     } else if (auto unary = std::get_if<Unary>(&expr.kind)) {
       auto operand = expression(*unary->operand, block);
       if (unary->op == UnaryOperator::Not) {

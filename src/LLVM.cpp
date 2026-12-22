@@ -2,6 +2,7 @@
 #include "mlir/Conversion/ArithToLLVM/ArithToLLVM.h"
 #include "mlir/Conversion/ControlFlowToLLVM/ControlFlowToLLVM.h"
 #include "mlir/Conversion/FuncToLLVM/ConvertFuncToLLVMPass.h"
+#include "mlir/Conversion/MathToLLVM/MathToLLVM.h"
 #include "mlir/Conversion/MemRefToLLVM/MemRefToLLVM.h"
 #include "mlir/Conversion/ReconcileUnrealizedCasts/ReconcileUnrealizedCasts.h"
 #include "mlir/Conversion/SCFToControlFlow/SCFToControlFlow.h"
@@ -30,6 +31,7 @@ std::unique_ptr<llvm::Module> lowerModule(mlir::ModuleOp module,
   // Preserve constant dimension indices until memref lowering. Converting
   // arithmetic first can introduce per-iteration metadata stack allocations.
   passes.addPass(mlir::createFinalizeMemRefToLLVMConversionPass());
+  passes.addPass(mlir::createConvertMathToLLVMPass());
   passes.addPass(mlir::createArithToLLVMConversionPass());
   passes.addPass(mlir::createConvertFuncToLLVMPass());
   passes.addPass(mlir::createConvertControlFlowToLLVMPass());

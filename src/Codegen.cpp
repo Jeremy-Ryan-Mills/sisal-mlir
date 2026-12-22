@@ -3,6 +3,7 @@
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/Math/IR/Math.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -252,6 +253,17 @@ private:
     return op.getResult(0);
   }
 
+  Value mathCall(Location loc, const ir::MathCall &call) {
+    Value operand = get(call.operand);
+    switch (call.function) {
+    case ir::MathFunction::Exp:
+      return builder.create<math::ExpOp>(loc, operand);
+    case ir::MathFunction::Sqrt:
+      return builder.create<math::SqrtOp>(loc, operand);
+    }
+    llvm_unreachable("unknown math function");
+  }
+
   Value range(Location loc, ir::Value result, const ir::Range &range) {
     Value lower = get(range.lower), upper = get(range.upper);
     Type resultType = type(result.type);
@@ -308,6 +320,8 @@ private:
         result = load(loc, *read);
       else if (auto invoke = std::get_if<ir::Call>(&inst.operation))
         result = call(loc, inst.result, *invoke);
+      else if (auto intrinsic = std::get_if<ir::MathCall>(&inst.operation))
+        result = mathCall(loc, *intrinsic);
       else
         result = range(loc, inst.result,
                        *std::get<std::unique_ptr<ir::Range>>(inst.operation));

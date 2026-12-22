@@ -83,7 +83,7 @@ public:
       return {real ? TokenKind::Real : TokenKind::Integer,
               std::string(source.substr(start, pos - start)), start, pos};
     }
-    if (std::string_view("()[],:;=+-*<>~").find(c) == std::string_view::npos)
+    if (std::string_view("()[],:;=+-*/<>~").find(c) == std::string_view::npos)
       throw Diagnostic(start, "invalid character");
     if ((c == ':' || c == '<' || c == '>' || c == '~') && pos < source.size() &&
         source[pos] == '=')
@@ -244,10 +244,12 @@ private:
   }
   ExprPtr product() {
     auto left = unary();
-    while (take("*")) {
+    while (token.text == "*" || token.text == "/") {
+      Operator op = token.text == "*" ? Operator::Multiply : Operator::Divide;
+      advance();
       size_t start = left->start;
       left = std::make_unique<Expr>(
-          Expr{start, Binary{std::move(left), Operator::Multiply, unary()}});
+          Expr{start, Binary{std::move(left), op, unary()}});
     }
     return left;
   }

@@ -284,6 +284,31 @@ class FrontendTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("numeric array elements", result.stderr)
 
+    def test_real_division(self):
+        source = ("function f(a: array [real]; n: integer; y: real returns real)\n"
+                  "let b := for i in 1,n returns array of a[i] / y end for\n"
+                  "in for i in 1,n returns value of sum b[i] end for end let end function")
+        for mode, loops in [("-O0", 2), ("-O1", 1)]:
+            result = invoke([mode, "--emit-mlir", "-"], source)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.count("scf.for "), loops)
+            self.assertIn("arith.divf", result.stdout)
+            self.assertIn("real division by zero", result.stdout)
+            self.assertIn('loc("-":2:40)', result.stdout)
+        for expression, message in [
+            ("1 / 2", "only for real operands"),
+            ("1 / 2.0", "only for real operands"),
+            ("1.0 / 2", "/ requires real, found integer"),
+            ("true / false", "requires numeric operands"),
+            ("a / 2.0", "requires scalar operands"),
+            ("1.0 /", "expected expression"),
+        ]:
+            source = f"function f(a: array [real] returns real) {expression} end function"
+            result = invoke(["--emit-llvm", "-"], source)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+            self.assertEqual(result.stdout, "")
+
     def test_unary_expressions(self):
         for body, type_name in [("--(2+3)", "integer"), ("~~true", "boolean"),
                                 ("-2147483648", "integer"), ("-(1.0)", "real"),

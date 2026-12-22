@@ -99,6 +99,35 @@ private:
   }
   Value get(ir::Value value) { return values.at(value.id); }
 
+  Value divide(Location loc, Value numerator, Value divisor) {
+    auto type = builder.getF32Type();
+    Value zero =
+        builder.create<arith::ConstantOp>(loc, builder.getZeroAttr(type));
+    Value nonzero = builder.create<arith::CmpFOp>(
+        loc, arith::CmpFPredicate::UNE, divisor, zero);
+    builder.create<cf::AssertOp>(loc, nonzero, "real division by zero");
+    Value quotient = builder.create<arith::DivFOp>(loc, numerator, divisor);
+
+    // A caller may supply an infinity. Only a newly infinite result overflows.
+    Value positive = builder.create<arith::ConstantFloatOp>(
+        loc, llvm::APFloat::getInf(llvm::APFloat::IEEEsingle()), type);
+    Value negative = builder.create<arith::NegFOp>(loc, positive);
+    auto infinite = [&](Value value) {
+      Value pos = builder.create<arith::CmpFOp>(loc, arith::CmpFPredicate::OEQ,
+                                                value, positive);
+      Value neg = builder.create<arith::CmpFOp>(loc, arith::CmpFPredicate::OEQ,
+                                                value, negative);
+      return builder.create<arith::OrIOp>(loc, pos, neg);
+    };
+    Value one = builder.create<arith::ConstantIntOp>(loc, 1, 1);
+    Value notInfinite =
+        builder.create<arith::XOrIOp>(loc, infinite(quotient), one);
+    Value valid =
+        builder.create<arith::OrIOp>(loc, notInfinite, infinite(numerator));
+    builder.create<cf::AssertOp>(loc, valid, "real division overflow");
+    return quotient;
+  }
+
   Value arithmetic(Location loc, Operator op, Value left, Value right) {
     if (left.getType().isF32()) {
       switch (op) {
@@ -108,6 +137,8 @@ private:
         return builder.create<arith::SubFOp>(loc, left, right);
       case Operator::Multiply:
         return builder.create<arith::MulFOp>(loc, left, right);
+      case Operator::Divide:
+        return divide(loc, left, right);
       }
     }
     // Each binary i32 arithmetic result fits in i64 before checking truncation.
@@ -125,6 +156,8 @@ private:
     case Operator::Multiply:
       wide = builder.create<arith::MulIOp>(loc, lhs, rhs);
       break;
+    case Operator::Divide:
+      llvm_unreachable("integer division rejected by the checker");
     }
     Value result =
         builder.create<arith::TruncIOp>(loc, builder.getI32Type(), wide);

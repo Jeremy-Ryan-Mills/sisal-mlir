@@ -56,7 +56,17 @@ int main(int argc, char **argv) {
       _mlir_ciface_sisal_negate_integer(min);
     else if (test == "product-overflow")
       _mlir_ciface_sisal_arithmetic(0, min);
-    else if (test == "helper-bounds") {
+    else if (test == "divide-zero")
+      _mlir_ciface_sisal_divide(1.0F, 0.0F);
+    else if (test == "divide-negative-zero")
+      _mlir_ciface_sisal_divide(0.0F, -0.0F);
+    else if (test == "divide-overflow")
+      _mlir_ciface_sisal_divide(std::numeric_limits<float>::max(), -0.5F);
+    else if (test == "scaled-sum-zero") {
+      std::vector<float> values{1.0F};
+      auto array = arrayView(values);
+      _mlir_ciface_sisal_scaled_sum(&array, 1, 1, 0.0F);
+    } else if (test == "helper-bounds") {
       std::vector<float> data{1.0};
       auto array = arrayView(data);
       _mlir_ciface_sisal_helper_distance(&array, -2, &array, -2, -2, -1);
@@ -176,6 +186,18 @@ int main(int argc, char **argv) {
             comparisonMask(left, right));
   float nan = std::numeric_limits<float>::quiet_NaN();
   float infinity = std::numeric_limits<float>::infinity();
+  equal(_mlir_ciface_sisal_divide(1.0F, 3.0F), 1.0F / 3.0F);
+  equal(_mlir_ciface_sisal_divide(infinity, -2.0F), -infinity);
+  equal(std::isnan(_mlir_ciface_sisal_divide(1.0F, nan)), true);
+  equal(std::signbit(_mlir_ciface_sisal_divide(-0.0F, 3.0F)), true);
+  equal(
+      _mlir_ciface_sisal_divide(std::numeric_limits<float>::denorm_min(), 2.0F),
+      0.0F);
+  equal(_mlir_ciface_sisal_division_precedence(8.0F), -2.0F);
+  equal(_mlir_ciface_sisal_guarded_division(5.0F, -0.0F), 5.0F);
+  equal(_mlir_ciface_sisal_guarded_division(5.0F, 2.0F), 2.5F);
+  equal(_mlir_ciface_sisal_scaled_sum(&a, 0, 2, 2.0F), 4.0F);
+  equal(_mlir_ciface_sisal_scaled_sum(&a, 0, 0, 0.0F), 0.0F);
   for (float left : {-infinity, -2.0F, -0.0F, 0.0F, 1.5F, infinity, nan})
     for (float right : {-infinity, -2.0F, -0.0F, 0.0F, 1.5F, infinity, nan})
       equal(_mlir_ciface_sisal_compare_real(left, right),

@@ -2,6 +2,7 @@
 /build-*/
 /compile_commands.json
 /bench/results/
+/bench/__pycache__/
 /target/
 /editors/vscode/node_modules/
 /editors/vscode/*.vsix

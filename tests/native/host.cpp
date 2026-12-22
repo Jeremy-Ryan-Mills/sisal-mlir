@@ -108,6 +108,34 @@ static void checkMapFusion() {
   sisal_release_f32(&result);
 }
 
+static void checkMath() {
+  constexpr float infinity = std::numeric_limits<float>::infinity();
+  constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+  equal(_mlir_ciface_sisal_exponential(0.0F), 1.0F);
+  for (float x : {-8.5F, -1.0F, 0.5F, 10.0F}) {
+    double expected = std::exp(static_cast<double>(x));
+    double actual = _mlir_ciface_sisal_exponential(x);
+    equal(std::abs(actual - expected) <= 2.0e-7 * expected, true);
+  }
+  equal(_mlir_ciface_sisal_exponential(-1000.0F), 0.0F);
+  equal(_mlir_ciface_sisal_exponential(1000.0F), infinity);
+  equal(_mlir_ciface_sisal_exponential(-infinity), 0.0F);
+  equal(_mlir_ciface_sisal_exponential(infinity), infinity);
+  equal(std::isnan(_mlir_ciface_sisal_exponential(nan)), true);
+
+  equal(_mlir_ciface_sisal_square_root(6.25F), 2.5F);
+  equal(_mlir_ciface_sisal_square_root(infinity), infinity);
+  float negativeZero = _mlir_ciface_sisal_square_root(-0.0F);
+  equal(negativeZero, 0.0F);
+  equal(std::signbit(negativeZero), true);
+  equal(std::isnan(_mlir_ciface_sisal_square_root(-1.0F)), true);
+  equal(std::isnan(_mlir_ciface_sisal_square_root(nan)), true);
+
+  std::vector<float> inputs{0.0F, -infinity, 0.0F};
+  auto view = arrayView(inputs);
+  equal(_mlir_ciface_sisal_root_exp_sum(&view, 1, 3), 2.0F);
+}
+
 int main(int argc, char **argv) {
   constexpr int32_t min = std::numeric_limits<int32_t>::min();
   constexpr int32_t max = std::numeric_limits<int32_t>::max();
@@ -210,6 +238,7 @@ int main(int argc, char **argv) {
 
   checkArrayResults();
   checkMapFusion();
+  checkMath();
   equal(dot({99.0, 2.0, 3.0, 99.0}, 0, {4.0, 5.0, 99.0}, 1, 2), 23.0F);
   equal(dot({}, 1, {}, 1, 0), 0.0F);
   float negativeZero = dot({-0.0}, 1, {1.0}, 1, 1);

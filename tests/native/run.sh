@@ -31,10 +31,10 @@ for mode in -O0 -O1; do
     build/compiler/sisalc "$mode" --emit-obj "$work/cases.sis" > "$work/cases.o"
     build/compiler/sisalc "$mode" --emit-obj tests/native/calls.sis > "$work/calls.o"
     build/compiler/sisalc "$mode" --emit-obj "$work/conditionals.sis" > "$work/conditionals.o"
-    "${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror -I "$work" tests/native/host.cpp "$work/cases.o" "$work/calls.o" "$work/conditionals.o" -o "$work/host"
-    "${CC:-cc}" -std=c11 -Wall -Wextra -Wpedantic -Werror -I "$work" tests/native/c_api.c "$work/cases.o" "$work/calls.o" "$work/conditionals.o" -o "$work/c-host"
+    "${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror -I "$work" tests/native/host.cpp "$work/cases.o" "$work/calls.o" "$work/conditionals.o" -lm -o "$work/host"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Wpedantic -Werror -I "$work" tests/native/c_api.c "$work/cases.o" "$work/calls.o" "$work/conditionals.o" -lm -o "$work/c-host"
     "$work/c-host"
-    "${CC:-cc}" -std=c11 -Wall -Wextra -Wpedantic -Werror -I "$work" examples/squared_distance.c "$work/cases.o" -o "$work/example"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Wpedantic -Werror -I "$work" examples/squared_distance.c "$work/cases.o" -lm -o "$work/example"
     test "$("$work/example")" = "Squared distance: 25.0"
     (
         # Metadata extraction must use bounded stack space even for large ranges.

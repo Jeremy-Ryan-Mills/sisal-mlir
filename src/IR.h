@@ -41,13 +41,18 @@ struct Call {
   std::string function;
   std::vector<Value> arguments;
 };
+enum class MathFunction { Exp, Sqrt };
+struct MathCall {
+  MathFunction function;
+  Value operand;
+};
 struct Range;
 struct Conditional;
 struct Instruction {
   Value result;
   size_t start;
   std::variant<int32_t, float, bool, Binary, Unary, Compare, Load, Call,
-               std::unique_ptr<Range>, std::unique_ptr<Conditional>>
+               MathCall, std::unique_ptr<Range>, std::unique_ptr<Conditional>>
       operation;
 };
 struct Block {

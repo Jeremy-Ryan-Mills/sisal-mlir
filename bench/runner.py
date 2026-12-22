@@ -42,7 +42,7 @@ def compile_kernel(compiler, mode, directory, source, symbol, array_count):
              str(source)],
             stdout=output, stderr=subprocess.PIPE, check=True, text=True,
         )
-    run([os.environ.get("CXX", "c++"), "-shared", str(object_path), "-o", str(library)])
+    run([os.environ.get("CXX", "c++"), "-shared", str(object_path), "-lm", "-o", str(library)])
     elapsed = time.perf_counter() - started
     # Collect structural metrics outside the timed native compilation.
     module = run([str(compiler), f"-{mode}", "--emit-mlir",

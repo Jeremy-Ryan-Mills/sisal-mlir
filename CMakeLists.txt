@@ -13,7 +13,7 @@ target_include_directories(sisalc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS} ${MLIR_INC
 target_link_libraries(sisalc PRIVATE SisalDialect MLIRArithDialect MLIRControlFlowDialect
                       MLIRFuncDialect MLIRFuncInlinerExtension MLIRTransforms
                       MLIRMemRefDialect MLIRSCFDialect
-                      MLIRSCFToControlFlow MLIRMemRefToLLVM MLIRArithToLLVM
+                      MLIRSCFToControlFlow MLIRMemRefToLLVM MLIRArithToLLVM MLIRMathToLLVM
                       MLIRFuncToLLVM MLIRControlFlowToLLVM MLIRReconcileUnrealizedCasts
                       MLIRBuiltinToLLVMIRTranslation MLIRLLVMToLLVMIRTranslation
                       MLIRTargetLLVMIRExport)

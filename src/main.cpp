@@ -9,6 +9,7 @@
 #include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
 #include "mlir/Dialect/Func/Extensions/InlinerExtension.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/Math/IR/Math.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/Verifier.h"
@@ -78,7 +79,8 @@ int run(int argc, char **argv) {
     mlir::MLIRContext context(registry);
     context.loadDialect<sisal::SisalDialect, mlir::arith::ArithDialect,
                         mlir::cf::ControlFlowDialect, mlir::func::FuncDialect,
-                        mlir::memref::MemRefDialect, mlir::scf::SCFDialect>();
+                        mlir::math::MathDialect, mlir::memref::MemRefDialect,
+                        mlir::scf::SCFDialect>();
     auto module = sisal::emit(functions, context, path, source);
     if (mlir::failed(mlir::verify(*module)))
       return 1;

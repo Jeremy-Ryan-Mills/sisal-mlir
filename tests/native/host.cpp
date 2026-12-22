@@ -68,6 +68,10 @@ int main(int argc, char **argv) {
       std::vector<float> data{1.0};
       auto array = arrayView(data);
       _mlir_ciface_sisal_guarded_access(&array, 0, 0, 1, 1);
+    } else if (test == "guarded-sum-bounds") {
+      std::vector<float> values{1.0};
+      auto array = arrayView(values);
+      _mlir_ciface_sisal_guarded_sum(&array, 1, 0, 2);
     } else if (test == "call-overflow")
       _mlir_ciface_sisal_later(max);
     else if (test == "call-bounds") {
@@ -185,6 +189,16 @@ int main(int argc, char **argv) {
   auto activationArray = arrayView(activations);
   equal(_mlir_ciface_sisal_relu_sum(&activationArray, -2, -2, 1), 6.0F);
   equal(_mlir_ciface_sisal_relu_sum(&activationArray, -2, max, min), 0.0F);
+  equal(_mlir_ciface_sisal_guarded_sum(&activationArray, -2, -3, 1), 3.0F);
+  equal(_mlir_ciface_sisal_relu_array_sum(&activationArray, -2, -2, 1), 6.0F);
+  equal(_mlir_ciface_sisal_relu_array_sum(&activationArray, -2, max, min),
+        0.0F);
+  std::vector<float> special{nan, -0.0F, -infinity, infinity};
+  auto specialArray = arrayView(special);
+  float zero = _mlir_ciface_sisal_relu_array_sum(&specialArray, 0, 0, 2);
+  equal(zero, 0.0F);
+  equal(std::signbit(zero), false);
+  equal(_mlir_ciface_sisal_relu_array_sum(&specialArray, 0, 3, 3), infinity);
 
   for (int32_t value : {min + 1, -1, 0, 1, max})
     equal(_mlir_ciface_sisal_negate_integer(value), -value);

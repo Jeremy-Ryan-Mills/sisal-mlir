@@ -25,6 +25,8 @@ The [squared-distance example](examples/squared_distance.sis) uses `let` and `re
 
 Use `sisalc -O1 --emit-mlir` to inline function calls and fuse eligible array producers into ordered real reductions. Squared distance becomes one loop with no temporary array. Fusion preserves checked source reads and floating-point order. The default `-O0` keeps the two-loop baseline.
 
+The [ReLU array example](examples/relu_array_sum.sis) applies a conditional to each element before summing. At `-O1` the compiler fuses both loops while keeping any branch-local reads inside their guards.
+
 ## Development
 
 Python 3 runs the CLI tests through CTest. The compiler and standalone `build/compiler/mlir/sisal-opt` share the dialect and lowering library. `--emit-llvm` prints verified LLVM IR. `--emit-obj` writes a position-independent object for the native 64-bit CPU to standard output. Both run in process. `--emit-header` generates C/C++ declarations for the object; numeric arrays use contiguous borrowed descriptors and a separate logical lower bound.

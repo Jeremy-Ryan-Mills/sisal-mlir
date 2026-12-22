@@ -393,6 +393,21 @@ class FrontendTests(unittest.TestCase):
         result = invoke(["-O0", "--emit-mlir", "examples/squared_distance.sis"])
         self.assertEqual(result.stdout.count("scf.for "), 2)
 
+    def test_conditional_producer_fusion(self):
+        for mode, loops, arrays in [("-O0", 2, 1), ("-O1", 1, 0)]:
+            result = invoke([mode, "--emit-mlir", "examples/relu_array_sum.sis"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.count("scf.for "), loops)
+            self.assertEqual(result.stdout.count("memref.alloc("), arrays)
+            self.assertIn("arith.cmpf ogt", result.stdout)
+            self.assertIn('loc("examples/relu_array_sum.sis":4:', result.stdout)
+        result = invoke(["-O1", "--emit-sisal", "tests/native/conditionals.sis"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        guarded = result.stdout.split("func.func @sisal_guarded_sum(")[1].split("func.func")[0]
+        self.assertNotIn('"sisal.array_of"', guarded)
+        self.assertIn("scf.if", guarded)
+        self.assertIn('"sisal.load"', guarded)
+
     def test_helper_inlining(self):
         for optimization, loops, arrays, calls in [("-O0", 2, 1, 2), ("-O1", 1, 0, 0)]:
             with self.subTest(optimization=optimization):

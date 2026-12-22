@@ -19,7 +19,7 @@ build/compiler/mlir/sisal-opt --fuse-sisal-array-reduction tests/mlir/fusion.mli
 FileCheck tests/mlir/fusion.mlir --input-file="$work/fused.mlir"
 
 cat examples/dot_product.sis examples/squared_distance.sis examples/squared_distance_helpers.sis tests/native/cases.sis > "$work/cases.sis"
-cat tests/native/conditionals.sis examples/relu_sum.sis > "$work/conditionals.sis"
+cat tests/native/conditionals.sis examples/relu_sum.sis examples/relu_array_sum.sis > "$work/conditionals.sis"
 build/compiler/sisalc --emit-header "$work/cases.sis" > "$work/cases.h"
 build/compiler/sisalc --emit-header tests/native/calls.sis > "$work/calls.h"
 build/compiler/sisalc --emit-header "$work/conditionals.sis" > "$work/conditionals.h"
@@ -39,7 +39,7 @@ for mode in -O0 -O1; do
         "$work/host"
         # Limit the trap subprocesses to 256 MiB so the full i32 range allocation fails deterministically.
         ulimit -v 262144
-        for case in below-origin past-end wide-offset sum-overflow product-overflow array-below array-above array-empty array-allocation fused-source-bounds fusion-trap-order call-bounds call-overflow conditional-overflow conditional-bounds factorial-overflow helper-bounds inlined-trap-order negate-overflow; do
+        for case in below-origin past-end wide-offset sum-overflow product-overflow array-below array-above array-empty array-allocation fused-source-bounds fusion-trap-order call-bounds call-overflow conditional-overflow conditional-bounds guarded-sum-bounds factorial-overflow helper-bounds inlined-trap-order negate-overflow; do
             status=0
             "$work/host" "$case" > "$work/trap.log" 2>&1 || status=$?
             # The LLVM lowering of cf.assert calls abort (SIGABRT = 6 on Linux).

@@ -7,6 +7,7 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "llvm/Support/ErrorHandling.h"
 #include <algorithm>
+#include <limits>
 #include <unordered_map>
 #include <utility>
 
@@ -14,10 +15,6 @@ using namespace mlir;
 
 namespace sisal {
 namespace {
-struct ArrayValue {
-  Value storage, origin;
-};
-
 std::pair<arith::CmpIPredicate, arith::CmpFPredicate>
 predicates(Comparison op) {
   switch (op) {
@@ -49,7 +46,7 @@ public:
 
   void function(const ir::Function &fn, ModuleOp module) {
     values.clear();
-    arrays.clear();
+    origins.clear();
     SmallVector<Type> parameters;
     for (auto parameter : fn.parameters) {
       parameters.push_back(type(parameter.type));
@@ -60,7 +57,7 @@ public:
     Location loc = location(fn.start);
     auto function = builder.create<func::FuncOp>(
         loc, "sisal_" + fn.name,
-        builder.getFunctionType(parameters, type(fn.body.result.type)));
+        builder.getFunctionType(parameters, resultTypes(fn.body.result.type)));
     function->setAttr("llvm.emit_c_interface", builder.getUnitAttr());
     auto *entry = function.addEntryBlock();
     unsigned arg = 0;
@@ -68,12 +65,21 @@ public:
       Value value = entry->getArgument(arg++);
       values.emplace(parameter.id, value);
       if (parameter.type.array)
-        arrays.emplace(parameter.id,
-                       ArrayValue{value, entry->getArgument(arg++)});
+        origins.emplace(parameter.id, entry->getArgument(arg++));
     }
     builder.setInsertionPointToStart(entry);
     Value result = block(fn.body);
-    builder.create<func::ReturnOp>(loc, result);
+    if (!fn.body.result.type.array) {
+      builder.create<func::ReturnOp>(loc, result);
+      return;
+    }
+
+    // Array results transfer ownership. A parameter (even through a let alias)
+    // is borrowed, so it needs independent storage before it can escape.
+    if (isa<BlockArgument>(result))
+      result = copyArgument(loc, result);
+    builder.create<func::ReturnOp>(
+        loc, ValueRange{result, origins.at(fn.body.result.id)});
   }
 
 private:
@@ -81,7 +87,7 @@ private:
   StringAttr filename;
   std::vector<size_t> lines;
   std::unordered_map<size_t, Value> values;
-  std::unordered_map<size_t, ArrayValue> arrays;
+  std::unordered_map<size_t, Value> origins;
 
   Location location(size_t start) {
     auto line = std::upper_bound(lines.begin(), lines.end(), start);
@@ -98,6 +104,28 @@ private:
     return scalar;
   }
   Value get(ir::Value value) { return values.at(value.id); }
+
+  SmallVector<Type> resultTypes(ir::Type result) {
+    if (result.array)
+      return {type(result), builder.getI32Type()};
+    return {type(result)};
+  }
+
+  Value copyArgument(Location loc, Value source) {
+    auto type = cast<MemRefType>(source.getType());
+    Value length = builder.create<memref::DimOp>(loc, source, 0);
+    // Descriptor lengths come from the caller. Reject negative sizes and
+    // lengths whose byte count cannot be represented by a native index.
+    int64_t bytesPerElement = type.getElementTypeBitWidth() / 8;
+    Value limit = builder.create<arith::ConstantIndexOp>(
+        loc, std::numeric_limits<int64_t>::max() / bytesPerElement);
+    Value valid = builder.create<arith::CmpIOp>(loc, arith::CmpIPredicate::ule,
+                                                length, limit);
+    builder.create<cf::AssertOp>(loc, valid, "invalid array length");
+    Value copy = allocateArray(builder, loc, type, length);
+    builder.create<memref::CopyOp>(loc, source, copy);
+    return copy;
+  }
 
   Value divide(Location loc, Value numerator, Value divisor) {
     auto type = builder.getF32Type();
@@ -204,10 +232,24 @@ private:
   }
 
   Value load(Location loc, const ir::Load &load) {
-    auto array = arrays.at(load.array.id);
-    Type element = cast<MemRefType>(array.storage.getType()).getElementType();
-    return builder.create<LoadOp>(loc, element, array.storage, array.origin,
-                                  get(load.index));
+    Value array = get(load.array);
+    Type element = cast<MemRefType>(array.getType()).getElementType();
+    return builder.create<LoadOp>(loc, element, array,
+                                  origins.at(load.array.id), get(load.index));
+  }
+
+  Value call(Location loc, ir::Value result, const ir::Call &call) {
+    SmallVector<Value> arguments;
+    for (auto arg : call.arguments) {
+      arguments.push_back(get(arg));
+      if (arg.type.array)
+        arguments.push_back(origins.at(arg.id));
+    }
+    auto op = builder.create<func::CallOp>(loc, "sisal_" + call.function,
+                                           resultTypes(result.type), arguments);
+    if (result.type.array)
+      origins[result.id] = op.getResult(1);
+    return op.getResult(0);
   }
 
   Value range(Location loc, ir::Value result, const ir::Range &range) {
@@ -225,7 +267,7 @@ private:
     case LoopReturn::Array: {
       auto array = builder.create<ArrayOfOp>(
           loc, resultType, builder.getI32Type(), lower, upper);
-      arrays[result.id] = {array.getArray(), array.getOrigin()};
+      origins[result.id] = array.getOrigin();
       return emitBody(array);
     }
     case LoopReturn::Sum:
@@ -264,28 +306,17 @@ private:
             arithmetic(loc, binary->op, get(binary->left), get(binary->right));
       else if (auto read = std::get_if<ir::Load>(&inst.operation))
         result = load(loc, *read);
-      else if (auto call = std::get_if<ir::Call>(&inst.operation)) {
-        SmallVector<Value> arguments;
-        for (auto arg : call->arguments) {
-          arguments.push_back(get(arg));
-          if (arg.type.array)
-            arguments.push_back(arrays.at(arg.id).origin);
-        }
-        result = builder
-                     .create<func::CallOp>(loc, "sisal_" + call->function,
-                                           TypeRange{type(inst.result.type)},
-                                           arguments)
-                     .getResult(0);
-      } else
+      else if (auto invoke = std::get_if<ir::Call>(&inst.operation))
+        result = call(loc, inst.result, *invoke);
+      else
         result = range(loc, inst.result,
                        *std::get<std::unique_ptr<ir::Range>>(inst.operation));
       values[inst.result.id] = result;
     }
-    // All block results are scalars, so locally created arrays have had their
-    // last use.
+    // Array producers and calls each own one allocation. Aliases share the
+    // original value ID and only the returned allocation escapes.
     for (const auto &inst : block.instructions)
-      if (inst.result.type.array &&
-          std::holds_alternative<std::unique_ptr<ir::Range>>(inst.operation))
+      if (inst.result.type.array && inst.result.id != block.result.id)
         builder.create<memref::DeallocOp>(location(inst.start),
                                           get(inst.result));
     return get(block.result);

@@ -1,5 +1,6 @@
 #include "CHeader.h"
 #include "llvm/Support/ErrorHandling.h"
+#include <algorithm>
 #include <ostream>
 
 namespace {
@@ -39,16 +40,51 @@ typedef struct {
 } sisal_array_i32;
 #endif
 
-#ifdef __cplusplus
+)";
+  if (std::any_of(functions.begin(), functions.end(),
+                  [](const auto &fn) { return fn.body.result.type.array; })) {
+    output << R"(#ifndef SISAL_MLIR_RESULT_TYPES
+#define SISAL_MLIR_RESULT_TYPES
+#include <stdlib.h>
+
+// Array results own their storage. Pass a fresh output slot first, then
+// release it once after the last use, including for an empty result.
+typedef struct {
+  sisal_array_f32 array;
+  int32_t origin;
+} sisal_result_f32;
+
+typedef struct {
+  sisal_array_i32 array;
+  int32_t origin;
+} sisal_result_i32;
+
+static inline void sisal_release_f32(sisal_result_f32 *result) {
+  free((void *)result->array.allocated);
+}
+
+static inline void sisal_release_i32(sisal_result_i32 *result) {
+  free((void *)result->array.allocated);
+}
+#endif
+
+)";
+  }
+  output << R"(#ifdef __cplusplus
 extern "C" {
 #endif
 
 )";
   for (const auto &function : functions) {
-    output << scalarType(function.body.result.type.scalar)
+    auto result = function.body.result.type;
+    output << (result.array ? "void" : scalarType(result.scalar))
            << " _mlir_ciface_sisal_" << function.name << '(';
+    if (result.array)
+      output << (result.scalar == Scalar::Real ? "sisal_result_f32"
+                                               : "sisal_result_i32")
+             << " *result";
     for (size_t i = 0; i < function.parameters.size(); ++i) {
-      if (i != 0)
+      if (i != 0 || result.array)
         output << ", ";
       auto type = function.parameters[i].type;
       if (type.array) {
@@ -60,7 +96,7 @@ extern "C" {
         output << scalarType(type.scalar) << " arg" << i;
       }
     }
-    if (function.parameters.empty())
+    if (function.parameters.empty() && !result.array)
       output << "void";
     output << ");\n";
   }

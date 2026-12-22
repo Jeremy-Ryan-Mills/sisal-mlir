@@ -9,6 +9,22 @@
 
 using namespace mlir;
 
+Value sisal::allocateArray(OpBuilder &builder, Location loc, MemRefType type,
+                           Value length) {
+  Value array = builder.create<memref::AllocOp>(loc, type, ValueRange{length});
+  // malloc(0) may return null. Only nonempty arrays require storage.
+  Value address =
+      builder.create<memref::ExtractAlignedPointerAsIndexOp>(loc, array);
+  Value zero = builder.create<arith::ConstantIndexOp>(loc, 0);
+  Value allocated = builder.create<arith::CmpIOp>(loc, arith::CmpIPredicate::ne,
+                                                  address, zero);
+  Value empty = builder.create<arith::CmpIOp>(loc, arith::CmpIPredicate::eq,
+                                              length, zero);
+  Value ok = builder.create<arith::OrIOp>(loc, allocated, empty);
+  builder.create<cf::AssertOp>(loc, ok, "array allocation failed");
+  return array;
+}
+
 namespace {
 struct Bounds {
   Value lower, end, step;
@@ -114,18 +130,8 @@ void lowerArrayOf(IRRewriter &rewriter, sisal::ArrayOfOp op) {
   Value origin =
       rewriter.create<arith::SelectOp>(loc, nonempty, op.getLower(), one);
 
-  Value array = rewriter.create<memref::AllocOp>(loc, op.getArray().getType(),
-                                                 ValueRange{size});
-  // malloc(0) may return null. Only nonempty arrays require storage.
-  Value address =
-      rewriter.create<memref::ExtractAlignedPointerAsIndexOp>(loc, array);
-  Value null = rewriter.create<arith::ConstantIndexOp>(loc, 0);
-  Value allocated = rewriter.create<arith::CmpIOp>(
-      loc, arith::CmpIPredicate::ne, address, null);
-  Value empty = rewriter.create<arith::CmpIOp>(loc, arith::CmpIPredicate::eq,
-                                               count, zero);
-  Value ok = rewriter.create<arith::OrIOp>(loc, allocated, empty);
-  rewriter.create<cf::AssertOp>(loc, ok, "array allocation failed");
+  Value array =
+      sisal::allocateArray(rewriter, loc, op.getArray().getType(), size);
 
   rewriter.create<scf::ForOp>(
       loc, bounds.lower, bounds.end, bounds.step, ValueRange{},

@@ -11,6 +11,10 @@
 #include "SisalOps.h.inc"
 
 namespace sisal {
+// Allocate a dynamic rank-one array. Only an empty array may have null storage.
+mlir::Value allocateArray(mlir::OpBuilder &builder, mlir::Location loc,
+                          mlir::MemRefType type, mlir::Value length);
+
 // Construct the ordered CPU lowering pass for an in-process pipeline.
 std::unique_ptr<mlir::Pass> createLowerToSCFPass();
 void registerLowerToSCFPass();

@@ -31,6 +31,8 @@ Use `sisalc -O1 --emit-mlir` to inline function calls and fuse eligible array pr
 
 The [ReLU array example](examples/relu_array_sum.sis) applies a conditional to each element before summing. At `-O1` the compiler fuses both loops while keeping any branch-local reads inside their guards.
 
+Consecutive array maps can also fuse. [Scale, bias and ReLU](examples/scale_bias_relu.sis) produces one loop and allocates only its result at `-O1`. The maps must use the same range, and the second must read the first at the current index without any additional trapping work. An intermediate used elsewhere stays materialized. Run `sisal-opt --fuse-sisal-array-maps` to apply this pass independently.
+
 ## Array results from C and C++
 
 The generated header passes a writable result pointer first for functions such as [vector ReLU](examples/relu.sis). Inputs remain borrowed for the duration of the call. Each result owns contiguous storage and carries its logical lower bound separately. Returning an input copies its storage and preserves its origin. Pass `&result.array` and `result.origin` to reuse the vector in another call.

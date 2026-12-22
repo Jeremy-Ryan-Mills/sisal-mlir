@@ -1,0 +1,13 @@
+function scale_bias_relu(a: array [real]; scale, bias: real;
+                         lo, hi: integer returns array [real])
+    let
+        shifted := for i in lo, hi
+                   returns array of scale * a[i] + bias
+                   end for
+    in
+        for i in lo, hi
+            x := shifted[i]
+        returns array of if x > 0.0 then x else 0.0 end if
+        end for
+    end let
+end function

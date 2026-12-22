@@ -17,8 +17,11 @@ mlir-opt --canonicalize "$work/origin.mlir" -o "$work/origin-folded.mlir"
 FileCheck tests/mlir/empty-origin.mlir --input-file="$work/origin-folded.mlir"
 build/compiler/mlir/sisal-opt --fuse-sisal-array-reduction tests/mlir/fusion.mlir -o "$work/fused.mlir"
 FileCheck tests/mlir/fusion.mlir --input-file="$work/fused.mlir"
+build/compiler/mlir/sisal-opt --fuse-sisal-array-maps tests/mlir/fusion.mlir -o "$work/maps.mlir"
+FileCheck tests/mlir/fusion.mlir --check-prefix=MAP --input-file="$work/maps.mlir"
 
-cat examples/dot_product.sis examples/squared_distance.sis examples/squared_distance_helpers.sis examples/relu.sis tests/native/cases.sis > "$work/cases.sis"
+cat examples/dot_product.sis examples/squared_distance.sis examples/squared_distance_helpers.sis \
+    examples/relu.sis examples/scale_bias_relu.sis tests/native/cases.sis > "$work/cases.sis"
 cat tests/native/conditionals.sis examples/relu_sum.sis examples/relu_array_sum.sis > "$work/conditionals.sis"
 build/compiler/sisalc --emit-header "$work/cases.sis" > "$work/cases.h"
 build/compiler/sisalc --emit-header tests/native/calls.sis > "$work/calls.h"
@@ -45,7 +48,7 @@ for mode in -O0 -O1; do
             conditional-bounds guarded-sum-bounds factorial-overflow helper-bounds \
             inlined-trap-order negate-overflow divide-zero divide-negative-zero \
             divide-overflow scaled-sum-zero greatest-bounds returned-array-bounds \
-            negative-length copy-size-overflow; do
+            negative-length copy-size-overflow map-trap-order map-source-bounds; do
             status=0
             "$work/host" "$case" > "$work/trap.log" 2>&1 || status=$?
             # The LLVM lowering of cf.assert calls abort (SIGABRT = 6 on Linux).
@@ -55,7 +58,7 @@ for mode in -O0 -O1; do
                 exit 1
             fi
             case "$case" in
-            fusion-trap-order|inlined-trap-order|greatest-bounds|returned-array-bounds)
+            fusion-trap-order|inlined-trap-order|greatest-bounds|returned-array-bounds|map-trap-order|map-source-bounds)
                 grep -F "array index out of bounds" "$work/trap.log" > /dev/null
                 ;;
             divide-zero|divide-negative-zero|scaled-sum-zero)

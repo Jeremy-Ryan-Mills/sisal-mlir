@@ -8,6 +8,7 @@
 
 int main(int argc, char **argv) {
   sisal::registerLowerToSCFPass();
+  sisal::registerFuseArrayMapsPass();
   sisal::registerFuseArrayReductionPass();
   mlir::DialectRegistry registry;
   registry.insert<sisal::SisalDialect, mlir::arith::ArithDialect,

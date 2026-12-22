@@ -46,6 +46,11 @@ function scaled_sum(a: array [real]; n: integer; scale: real returns real)
     in for i in 1, n returns value of sum b[i] end for end let
 end function
 
+function trapping_map(a: array [real]; n: integer returns array [real])
+    let b := for i in 1, n returns array of a[i] end for
+    in for i in 1, n returns array of 1.0 / b[i] end for end let
+end function
+
 function constant(returns real)
     -1.25e1
 end function

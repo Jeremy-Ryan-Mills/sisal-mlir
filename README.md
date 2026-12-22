@@ -37,7 +37,19 @@ ctest --test-dir build/compiler --output-on-failure
 tests/native/run.sh
 ```
 
-The native tests require x86-64 Linux and LLVM tools on `PATH`. They compile and execute the kernels and check runtime traps. Benchmark materialized and fused squared distance with `python3 bench/squared_distance.py > build/squared-distance.json`. The standard-library runner checks bitwise agreement with an ordered f32 reference, then records compilation, input setup and warmed execution separately. Add `--kernel helpers` to measure the same computation written with [helper functions](examples/squared_distance_helpers.sis). Execution samples include Python-to-native call overhead.
+The native tests require x86-64 Linux and LLVM tools on `PATH`. They compile and execute the kernels and check runtime traps.
+
+## CPU benchmarks
+
+Compare materialized and fused kernels on 64-bit Linux after building the compiler.
+
+```sh
+python3 bench/squared_distance.py > build/squared-distance.json
+python3 bench/squared_distance.py --kernel helpers > build/helpers.json
+python3 bench/relu_sum.py > build/relu-sum.json
+```
+
+The [helper variant](examples/squared_distance_helpers.sis) measures the same squared distance written with function calls. The ReLU workload uses a deterministic mix of negative, zero and positive values. Both benchmarks check bitwise agreement with an ordered f32 reference before timing. The standard-library runner records compilation, input setup and warmed execution separately. Execution samples include Python-to-native call overhead. Use `--sizes` and `--samples` to change the input lengths and sample count.
 
 ## VS Code
 

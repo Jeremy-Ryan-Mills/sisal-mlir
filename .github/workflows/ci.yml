@@ -23,6 +23,7 @@ jobs:
         run: |
           python3 bench/squared_distance.py --sizes 16 1048576 --samples 1 > build/benchmark-smoke.json
           python3 bench/squared_distance.py --kernel helpers --sizes 16 1048576 --samples 1 > build/helpers-smoke.json
+          python3 bench/relu_sum.py --sizes 17 1048576 --samples 1 > build/relu-smoke.json
 
   editor:
     runs-on: ubuntu-24.04

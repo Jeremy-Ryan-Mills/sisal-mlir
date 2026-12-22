@@ -481,6 +481,33 @@ class FrontendTests(unittest.TestCase):
         self.assertIn("scf.if", guarded)
         self.assertIn('"sisal.load"', guarded)
 
+    def test_array_map_fusion(self):
+        for mode, loops in [("-O0", 2), ("-O1", 1)]:
+            result = invoke([mode, "--emit-mlir", "examples/scale_bias_relu.sis"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.count("scf.for "), loops)
+            self.assertEqual(result.stdout.count("memref.alloc("), loops)
+            self.assertEqual(result.stdout.count("memref.dealloc "), loops - 1)
+            self.assertIn('loc("examples/scale_bias_relu.sis":5:', result.stdout)
+            self.assertIn("array index out of bounds", result.stdout)
+
+        prefix = ("function f(a: array [real]; n: integer returns array [real]) "
+                  "let b := for i in 1,n returns array of a[i] end for ")
+        for body, arrays in [
+            ("in for i in 1,n returns array of b[i] * b[i] end for", 1),
+            (("; c := for i in 1,n returns array of -b[i] end for "
+              "in for i in 1,n returns array of c[i] + 1.0 end for"), 1),
+            ("in for i in 1,n returns array of b[1] end for", 2),
+            ("in for i in 0,n returns array of b[i] end for", 2),
+            ("in for i in 1,n returns array of b[i] + a[i] end for", 2),
+            ("in for i in 1,n returns array of 1.0 / b[i] end for", 2),
+            ("; c := for i in 1,n returns array of -b[i] end for; x := b[1] in c", 2),
+        ]:
+            with self.subTest(body=body):
+                result = invoke(["-O1", "--emit-sisal", "-"], prefix + body + " end let end function")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.count('"sisal.array_of"'), arrays)
+
     def test_helper_inlining(self):
         for optimization, loops, arrays, calls in [("-O0", 2, 1, 2), ("-O1", 1, 0, 0)]:
             with self.subTest(optimization=optimization):

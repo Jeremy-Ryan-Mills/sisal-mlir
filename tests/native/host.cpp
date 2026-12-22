@@ -79,6 +79,35 @@ static void checkArrayResults() {
   equal(_mlir_ciface_sisal_repeated_copy(1024), 4096.0F);
 }
 
+static void checkMapFusion() {
+  std::vector<float> inputs{99.0F, -2.0F, 0.0F, 3.0F,
+                            std::numeric_limits<float>::quiet_NaN()};
+  auto view = arrayView(inputs);
+  sisal_result_f32 result;
+  _mlir_ciface_sisal_scale_bias_relu(&result, &view, -3, -2.0F, 1.0F, -2, 1);
+  equal(result.origin, -2);
+  equal(result.array.length, int64_t{4});
+  equal(result.array.aligned[0], 5.0F);
+  equal(result.array.aligned[1], 1.0F);
+  equal(result.array.aligned[2], 0.0F);
+  equal(result.array.aligned[3], 0.0F);
+  sisal_release_f32(&result);
+
+  // The rounded product cancels the bias. Contracting to an FMA would leave
+  // a positive residual and change the ReLU result.
+  constexpr float epsilon = std::numeric_limits<float>::epsilon();
+  inputs[0] = 1.0F + epsilon;
+  _mlir_ciface_sisal_scale_bias_relu(&result, &view, -3, inputs[0],
+                                     -(1.0F + 2.0F * epsilon), -3, -3);
+  equal(result.array.aligned[0], 0.0F);
+  sisal_release_f32(&result);
+
+  _mlir_ciface_sisal_scale_bias_relu(&result, &view, -3, 1.0F, 0.0F, 1, 0);
+  equal(result.array.length, int64_t{0});
+  equal(result.origin, 1);
+  sisal_release_f32(&result);
+}
+
 int main(int argc, char **argv) {
   constexpr int32_t min = std::numeric_limits<int32_t>::min();
   constexpr int32_t max = std::numeric_limits<int32_t>::max();
@@ -113,6 +142,16 @@ int main(int argc, char **argv) {
       std::vector<float> values{1.0F};
       auto array = arrayView(values);
       _mlir_ciface_sisal_scaled_sum(&array, 1, 1, 0.0F);
+    } else if (test == "map-trap-order" || test == "map-source-bounds") {
+      std::vector<float> values{0.0F};
+      auto array = arrayView(values);
+      sisal_result_f32 result;
+      if (test == "map-trap-order")
+        _mlir_ciface_sisal_trapping_map(&result, &array, 1, 2);
+      else
+        _mlir_ciface_sisal_scale_bias_relu(&result, &array, 1, 2.0F, 1.0F, 1,
+                                           2);
+      sisal_release_f32(&result);
     } else if (test == "helper-bounds") {
       std::vector<float> data{1.0};
       auto array = arrayView(data);
@@ -170,6 +209,7 @@ int main(int argc, char **argv) {
   }
 
   checkArrayResults();
+  checkMapFusion();
   equal(dot({99.0, 2.0, 3.0, 99.0}, 0, {4.0, 5.0, 99.0}, 1, 2), 23.0F);
   equal(dot({}, 1, {}, 1, 0), 0.0F);
   float negativeZero = dot({-0.0}, 1, {1.0}, 1, 1);

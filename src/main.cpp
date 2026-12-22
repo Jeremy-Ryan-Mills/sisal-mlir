@@ -86,6 +86,7 @@ int run(int argc, char **argv) {
       mlir::PassManager passes(&context);
       if (optimize) {
         passes.addPass(mlir::createInlinerPass());
+        passes.addPass(sisal::createFuseArrayMapsPass());
         passes.addPass(sisal::createFuseArrayReductionPass());
       }
       if (mode != "--emit-sisal")

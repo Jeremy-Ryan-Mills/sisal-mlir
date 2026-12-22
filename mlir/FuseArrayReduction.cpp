@@ -2,6 +2,7 @@
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/IRMapping.h"
 #include "mlir/IR/Matchers.h"
 #include "mlir/IR/PatternMatch.h"
@@ -23,9 +24,16 @@ bool scalarArithmetic(Operation &op) {
 }
 
 bool supportedProducer(Operation &op) {
+  // Clone the whole conditional so a checked read stays in its original arm.
+  if (isa<scf::IfOp>(op))
+    return llvm::all_of(op.getRegions(), [](Region &region) {
+      return region.empty() || llvm::all_of(region.front().without_terminator(),
+                                            supportedProducer);
+    });
   return scalarArithmetic(op) ||
          isa<sisal::LoadOp, cf::AssertOp, arith::AddIOp, arith::SubIOp,
-             arith::MulIOp, arith::ExtSIOp, arith::TruncIOp, arith::CmpIOp>(op);
+             arith::MulIOp, arith::ExtSIOp, arith::TruncIOp, arith::CmpIOp,
+             arith::CmpFOp, arith::SelectOp>(op);
 }
 
 void fuse(IRRewriter &rewriter, sisal::OrderedSumOp consumer) {

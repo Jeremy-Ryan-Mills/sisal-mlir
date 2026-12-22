@@ -10,6 +10,13 @@ function guarded_access(a: array [real]; lo, hi, k: integer returns real)
     else a[k] end if
 end function
 
+function guarded_sum(a: array [real]; lo, hi: integer returns real)
+    let b := for i in lo, hi
+             returns array of if i = lo then 0.0 else a[i] end if
+             end for
+    in for i in lo, hi returns value of sum b[i] end for end let
+end function
+
 function guarded_overflow(x: integer returns integer)
     if x = 0 then 0 else 2147483647 + x end if
 end function

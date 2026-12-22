@@ -556,6 +556,19 @@ class FrontendTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.count('"sisal.array_of"'), arrays)
 
+    def test_softmax(self):
+        for mode, loops, temporaries in [("-O0", 5, 2), ("-O1", 4, 1)]:
+            result = invoke([mode, "--emit-mlir", "examples/softmax.sis"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.count("scf.for "), loops)
+            self.assertEqual(result.stdout.count("memref.alloc("), temporaries + 1)
+            self.assertEqual(result.stdout.count("memref.dealloc "), temporaries)
+            self.assertEqual(result.stdout.count("math.exp "), 1)
+            self.assertIn("arith.maximumf", result.stdout)
+            self.assertIn("arith.divf", result.stdout)
+            self.assertIn("real division by zero", result.stdout)
+            self.assertIn('loc("examples/softmax.sis":5:', result.stdout)
+
     def test_helper_inlining(self):
         for optimization, loops, arrays, calls in [("-O0", 2, 1, 2), ("-O1", 1, 0, 0)]:
             with self.subTest(optimization=optimization):

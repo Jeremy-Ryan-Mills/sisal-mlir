@@ -35,6 +35,8 @@ The [ReLU array example](examples/relu_array_sum.sis) applies a conditional to e
 
 Consecutive array maps can also fuse. [Scale, bias and ReLU](examples/scale_bias_relu.sis) produces one loop and allocates only its result at `-O1`. The maps must use the same range, and the second must read the first at the current index without any additional trapping work. An intermediate used elsewhere stays materialized. Run `sisal-opt --fuse-sisal-array-maps` to apply this pass independently.
 
+The [vector softmax example](examples/softmax.sis) subtracts the maximum before exponentiating so large finite inputs cannot overflow the exponential. At `-O1` the shift and exponential share a loop. The sum and final division reuse the same weights. An empty range returns an empty vector. With a finite maximum, negative infinities receive zero weight. A NaN, a positive infinity or an all-negative-infinity range yields NaN probabilities.
+
 ## Array results from C and C++
 
 The generated header passes a writable result pointer first for functions such as [vector ReLU](examples/relu.sis). Inputs remain borrowed for the duration of the call. Each result owns contiguous storage and carries its logical lower bound separately. Returning an input copies its storage and preserves its origin. Pass `&result.array` and `result.origin` to reuse the vector in another call.
@@ -70,9 +72,14 @@ Compare materialized and fused kernels on 64-bit Linux after building the compil
 python3 bench/squared_distance.py > build/squared-distance.json
 python3 bench/squared_distance.py --kernel helpers > build/helpers.json
 python3 bench/relu_sum.py > build/relu-sum.json
+python3 bench/softmax.py > build/softmax.json
 ```
 
-The [helper variant](examples/squared_distance_helpers.sis) measures the same squared distance written with function calls. The ReLU workload uses a deterministic mix of negative, zero and positive values. Both benchmarks check bitwise agreement with an ordered f32 reference before timing. The standard-library runner records compilation, input setup and warmed execution separately. Execution samples include Python-to-native call overhead. Use `--sizes` and `--samples` to change the input lengths and sample count.
+The standard-library runner records compilation, input setup and warmed execution separately. Each mode gets three warmup calls. The runner alternates mode order across 11 samples and reports medians for lengths 1,024, 65,536 and 1,048,576 by default. Use `--sizes` and `--samples` to change these settings. Execution includes Python-to-native call overhead and, for softmax, allocating and releasing each output. The MLIR counts distinguish all allocations from temporaries released inside the kernel.
+
+The [helper variant](examples/squared_distance_helpers.sis) measures the same squared distance written with function calls. The ReLU workload uses a deterministic mix of negative, zero and positive values. Both workloads require bitwise agreement with an ordered f32 reference before timing.
+
+Softmax uses deterministic logits near 1,000. It requires bitwise agreement between modes and checks every probability against an ordered f32 reference with a relative tolerance of `2e-6` for math library rounding. The report also gives the maximum absolute error against an f64 reference and the absolute deviation of the probability sum from one. Ordered f32 summation can accumulate rounding error on long vectors.
 
 ## VS Code
 

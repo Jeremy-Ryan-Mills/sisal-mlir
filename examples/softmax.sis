@@ -1,0 +1,10 @@
+function softmax(a: array [real]; lo, hi: integer returns array [real])
+    let
+        peak := for i in lo, hi returns value of greatest a[i] end for;
+        shifted := for i in lo, hi returns array of a[i] - peak end for;
+        weights := for i in lo, hi returns array of exp(shifted[i]) end for;
+        total := for i in lo, hi returns value of sum weights[i] end for
+    in
+        for i in lo, hi returns array of weights[i] / total end for
+    end let
+end function

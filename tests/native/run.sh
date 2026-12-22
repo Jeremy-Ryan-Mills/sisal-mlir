@@ -39,7 +39,12 @@ for mode in -O0 -O1; do
         "$work/host"
         # Limit the trap subprocesses to 256 MiB so the full i32 range allocation fails deterministically.
         ulimit -v 262144
-        for case in below-origin past-end wide-offset sum-overflow product-overflow array-below array-above array-empty array-allocation fused-source-bounds fusion-trap-order call-bounds call-overflow conditional-overflow conditional-bounds guarded-sum-bounds factorial-overflow helper-bounds inlined-trap-order negate-overflow; do
+        for case in below-origin past-end wide-offset sum-overflow product-overflow \
+            array-below array-above array-empty array-allocation fused-source-bounds \
+            fusion-trap-order call-bounds call-overflow conditional-overflow \
+            conditional-bounds guarded-sum-bounds factorial-overflow helper-bounds \
+            inlined-trap-order negate-overflow divide-zero divide-negative-zero \
+            divide-overflow scaled-sum-zero; do
             status=0
             "$work/host" "$case" > "$work/trap.log" 2>&1 || status=$?
             # The LLVM lowering of cf.assert calls abort (SIGABRT = 6 on Linux).
@@ -48,9 +53,17 @@ for mode in -O0 -O1; do
                 echo "$case: expected SIGABRT, got status $status" >&2
                 exit 1
             fi
-            if [ "$case" = "fusion-trap-order" ] || [ "$case" = "inlined-trap-order" ]; then
+            case "$case" in
+            fusion-trap-order|inlined-trap-order)
                 grep -F "array index out of bounds" "$work/trap.log" > /dev/null
-            fi
+                ;;
+            divide-zero|divide-negative-zero|scaled-sum-zero)
+                grep -F "real division by zero" "$work/trap.log" > /dev/null
+                ;;
+            divide-overflow)
+                grep -F "real division overflow" "$work/trap.log" > /dev/null
+                ;;
+            esac
         done
     )
 done

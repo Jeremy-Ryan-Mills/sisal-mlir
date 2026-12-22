@@ -13,6 +13,23 @@ function arithmetic(a, b : integer returns integer)
     a - b * 2 + 1
 end function
 
+function divide(x, y: real returns real)
+    x / y
+end function
+
+function guarded_division(x, y: real returns real)
+    if y = 0.0 then x else x / y end if
+end function
+
+function division_precedence(x: real returns real)
+    1.0 + x / -2.0 * 3.0 / 4.0
+end function
+
+function scaled_sum(a: array [real]; n: integer; scale: real returns real)
+    let b := for i in 1, n returns array of a[i] / scale end for
+    in for i in 1, n returns value of sum b[i] end for end let
+end function
+
 function constant(returns real)
     -1.25e1
 end function

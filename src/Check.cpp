@@ -2,6 +2,7 @@
 #include "Diagnostic.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/Support/Error.h"
+#include "llvm/Support/ErrorHandling.h"
 #include <charconv>
 #include <optional>
 #include <unordered_map>
@@ -11,6 +12,20 @@ namespace sisal {
 namespace {
 template <class T> using Names = std::unordered_map<std::string, T>;
 constexpr ir::Type integer{Scalar::Integer};
+
+const char *spelling(Operator op) {
+  switch (op) {
+  case Operator::Add:
+    return "+";
+  case Operator::Subtract:
+    return "-";
+  case Operator::Multiply:
+    return "*";
+  case Operator::Divide:
+    return "/";
+  }
+  llvm_unreachable("unknown arithmetic operator");
+}
 
 template <class T> void declare(Names<T> &names, const Name &name, T value) {
   if (!names.emplace(name.text, std::move(value)).second)
@@ -220,15 +235,16 @@ private:
                           {std::move(elseInstructions), elseResult}});
     } else if (auto binary = std::get_if<Binary>(&expr.kind)) {
       auto left = expression(*binary->left, block);
-      std::string op = binary->op == Operator::Add        ? "+"
-                       : binary->op == Operator::Subtract ? "-"
-                                                          : "*";
+      std::string op = spelling(binary->op);
       if (left.type.array)
         throw Diagnostic(binary->left->start,
                          "operator '" + op + "' requires scalar operands");
       if (left.type.scalar == Scalar::Boolean)
         throw Diagnostic(expr.start,
                          "operator '" + op + "' requires numeric operands");
+      if (binary->op == Operator::Divide && left.type == integer)
+        throw Diagnostic(binary->left->start,
+                         "this subset supports '/' only for real operands");
       auto right = expect(*binary->right, block, left.type, op);
       type = left.type;
       operation = ir::Binary{binary->op, left, right};

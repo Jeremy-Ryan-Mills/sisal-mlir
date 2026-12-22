@@ -16,7 +16,7 @@ struct TypeSpec {
   size_t start;
   std::variant<Scalar, Name, std::unique_ptr<TypeSpec>> kind;
 };
-enum class Operator { Add, Subtract, Multiply };
+enum class Operator { Add, Subtract, Multiply, Divide };
 struct Expr;
 using ExprPtr = std::unique_ptr<Expr>;
 struct Number {

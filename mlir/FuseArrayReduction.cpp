@@ -33,7 +33,8 @@ bool supportedProducer(Operation &op) {
   return scalarArithmetic(op) ||
          isa<sisal::LoadOp, cf::AssertOp, arith::AddIOp, arith::SubIOp,
              arith::MulIOp, arith::ExtSIOp, arith::TruncIOp, arith::CmpIOp,
-             arith::CmpFOp, arith::SelectOp>(op);
+             arith::CmpFOp, arith::SelectOp, arith::DivFOp, arith::OrIOp,
+             arith::XOrIOp>(op);
 }
 
 void fuse(IRRewriter &rewriter, sisal::OrderedSumOp consumer) {

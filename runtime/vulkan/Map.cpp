@@ -3,6 +3,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <vulkan/vulkan.hpp>
 
@@ -53,7 +54,8 @@ struct Map::State {
   };
 
   Buffer allocate(vk::DeviceSize bytes, vk::BufferUsageFlags usage,
-                  vk::MemoryPropertyFlags properties);
+                  vk::MemoryPropertyFlags properties,
+                  vk::MemoryPropertyFlags preferred = {});
   void createPipeline(const Kernel &kernel);
   vk::CommandBuffer record(vk::QueryPool timestamps = {});
 
@@ -156,9 +158,13 @@ void Map::State::createBuffers() {
     auto src = vk::BufferUsageFlagBits::eTransferSrc;
     auto dst = vk::BufferUsageFlagBits::eTransferDst;
     bool output = i == inputCount;
-    staging.push_back(allocate(bytes, output ? dst : src,
-                               vk::MemoryPropertyFlagBits::eHostVisible |
-                                   vk::MemoryPropertyFlagBits::eHostCoherent));
+    auto host = vk::MemoryPropertyFlagBits::eHostVisible |
+                vk::MemoryPropertyFlagBits::eHostCoherent;
+    // Sequential CPU reads from uncached staging memory can dominate readback.
+    vk::MemoryPropertyFlags preferred;
+    if (output)
+      preferred = vk::MemoryPropertyFlagBits::eHostCached;
+    staging.push_back(allocate(bytes, output ? dst : src, host, preferred));
     storage.push_back(allocate(
         bytes, vk::BufferUsageFlagBits::eStorageBuffer | (output ? src : dst),
         vk::MemoryPropertyFlagBits::eDeviceLocal));
@@ -167,21 +173,30 @@ void Map::State::createBuffers() {
 
 Map::State::Buffer Map::State::allocate(vk::DeviceSize bytes,
                                         vk::BufferUsageFlags usage,
-                                        vk::MemoryPropertyFlags properties) {
+                                        vk::MemoryPropertyFlags properties,
+                                        vk::MemoryPropertyFlags preferred) {
   Buffer buffer;
   buffer.handle = device->createBufferUnique({{}, bytes, usage});
   auto required = device->getBufferMemoryRequirements(*buffer.handle);
   auto memory = physical.getMemoryProperties();
+  std::optional<uint32_t> selected;
   for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
     auto flags = memory.memoryTypes[i].propertyFlags;
     if (!(required.memoryTypeBits & (1u << i)) ||
         (flags & properties) != properties)
       continue;
-    buffer.memory = device->allocateMemoryUnique({required.size, i});
-    device->bindBufferMemory(*buffer.handle, *buffer.memory, 0);
-    return buffer;
+    if ((flags & preferred) == preferred) {
+      selected = i;
+      break;
+    }
+    if (!selected)
+      selected = i;
   }
-  throw std::runtime_error("no compatible Vulkan memory type for map buffer");
+  if (!selected)
+    throw std::runtime_error("no compatible Vulkan memory type for map buffer");
+  buffer.memory = device->allocateMemoryUnique({required.size, *selected});
+  device->bindBufferMemory(*buffer.handle, *buffer.memory, 0);
+  return buffer;
 }
 
 void Map::State::createPipeline(const Kernel &kernel) {

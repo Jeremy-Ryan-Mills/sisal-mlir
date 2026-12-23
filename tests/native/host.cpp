@@ -187,11 +187,17 @@ int main(int argc, char **argv) {
       dot({1.0}, 1, {1.0}, 1, 2);
     else if (test == "second-array")
       dot({1.0}, 1, {1.0}, -2, 1);
+    else if (test == "second-ends-first")
+      dot({1.0, 2.0}, 1, {1.0}, 1, 3);
     else if (test == "wide-offset")
       dot({1.0}, min, {1.0}, 1, 1);
     else if (test == "sum-overflow")
       _mlir_ciface_sisal_range_sum(max - 1, max);
-    else if (test == "greatest-bounds") {
+    else if (test == "sum-before-bounds") {
+      int32_t values[] = {max, 1};
+      sisal_array_i32 view{values, values, 0, 2, 1};
+      _mlir_ciface_sisal_sum_integers(&view, 1, 3);
+    } else if (test == "greatest-bounds") {
       std::vector<float> values{1.0F};
       auto array = arrayView(values);
       _mlir_ciface_sisal_vector_greatest(&array, -1, -1, 0);
@@ -205,10 +211,11 @@ int main(int argc, char **argv) {
       _mlir_ciface_sisal_divide(0.0F, -0.0F);
     else if (test == "divide-overflow")
       _mlir_ciface_sisal_divide(std::numeric_limits<float>::max(), -0.5F);
-    else if (test == "scaled-sum-zero") {
+    else if (test == "scaled-sum-zero" || test == "divide-before-bounds") {
       std::vector<float> values{1.0F};
       auto array = arrayView(values);
-      _mlir_ciface_sisal_scaled_sum(&array, 1, 1, 0.0F);
+      _mlir_ciface_sisal_scaled_sum(&array, 1,
+                                    test == "scaled-sum-zero" ? 1 : 2, 0.0F);
     } else if (test == "softmax-bounds") {
       std::vector<float> logits{1.0F};
       auto view = arrayView(logits);
@@ -322,6 +329,10 @@ int main(int argc, char **argv) {
   equal(_mlir_ciface_sisal_squared_distance(&a, -2, &b, -1, -1, 0), 13.0F);
   equal(_mlir_ciface_sisal_squared_distance(&a, -2, &b, -1, 0, 0), 9.0F);
   equal(_mlir_ciface_sisal_squared_distance(&a, -2, &b, -1, max, min), 0.0F);
+  equal(_mlir_ciface_sisal_squared_distance(&a, max, &b, max, max, max),
+        9025.0F);
+  equal(_mlir_ciface_sisal_squared_distance(&a, min, &b, min, min, min),
+        9025.0F);
   equal(_mlir_ciface_sisal_helper_distance(&a, -2, &b, -1, -1, 0), 13.0F);
   equal(_mlir_ciface_sisal_helper_distance(&a, -2, &b, -1, max, min), 0.0F);
   equal(_mlir_ciface_sisal_range_sum(max, max), max);

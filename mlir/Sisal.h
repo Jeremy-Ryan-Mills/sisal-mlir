@@ -15,8 +15,8 @@ namespace sisal {
 mlir::Value allocateArray(mlir::OpBuilder &builder, mlir::Location loc,
                           mlir::MemRefType type, mlir::Value length);
 
-// Construct the ordered CPU lowering pass for an in-process pipeline.
-std::unique_ptr<mlir::Pass> createLowerToSCFPass();
+// Optionally prove or hoist direct range checks before emitting ordered loops.
+std::unique_ptr<mlir::Pass> createLowerToSCFPass(bool hoistBounds = false);
 void registerLowerToSCFPass();
 // Fuse eligible producer chains before considering their final reduction.
 std::unique_ptr<mlir::Pass> createFuseArrayMapsPass();

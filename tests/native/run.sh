@@ -19,6 +19,8 @@ build/compiler/mlir/sisal-opt --fuse-sisal-array-reduction tests/mlir/fusion.mli
 FileCheck tests/mlir/fusion.mlir --input-file="$work/fused.mlir"
 build/compiler/mlir/sisal-opt --fuse-sisal-array-maps tests/mlir/fusion.mlir -o "$work/maps.mlir"
 FileCheck tests/mlir/fusion.mlir --check-prefix=MAP --input-file="$work/maps.mlir"
+build/compiler/mlir/sisal-opt --lower-sisal-to-scf=hoist-bounds tests/mlir/fusion.mlir -o "$work/bounds.mlir"
+FileCheck tests/mlir/fusion.mlir --check-prefix=BOUNDS --input-file="$work/bounds.mlir"
 
 # A percent sign in the source path must be printed literally in diagnostics.
 cat examples/dot_product.sis examples/squared_distance.sis examples/squared_distance_helpers.sis \
@@ -51,7 +53,7 @@ for mode in -O0 -O1; do
             divide-overflow scaled-sum-zero greatest-bounds returned-array-bounds \
             negative-length copy-size-overflow map-trap-order map-source-bounds softmax-bounds \
             null-descriptor null-result negative-input-length bad-offset bad-stride \
-            null-base null-data unaligned-data; do
+            null-base null-data unaligned-data second-ends-first sum-before-bounds divide-before-bounds; do
             status=0
             "$work/host" "$case" > "$work/trap.out" 2> "$work/trap.log" || status=$?
             # SIGABRT = 6 on Linux. A redirected diagnostic must survive abort.
@@ -68,6 +70,15 @@ for mode in -O0 -O1; do
             second-array)
                 grep -Fx "$work/cases%s.sis:5:21: runtime error: array index out of bounds (index 1, bounds [-2, -2])" "$work/trap.log" > /dev/null
                 ;;
+            second-ends-first)
+                grep -Fx "$work/cases%s.sis:5:21: runtime error: array index out of bounds (index 2, bounds [1, 1])" "$work/trap.log" > /dev/null
+                ;;
+            past-end)
+                grep -Fx "$work/cases%s.sis:5:14: runtime error: array index out of bounds (index 2, bounds [1, 1])" "$work/trap.log" > /dev/null
+                ;;
+            sum-before-bounds)
+                grep -F "integer overflow" "$work/trap.log" > /dev/null
+                ;;
             wide-offset)
                 grep -F "index 1, bounds [-2147483648, -2147483648]" "$work/trap.log" > /dev/null
                 ;;
@@ -77,7 +88,7 @@ for mode in -O0 -O1; do
             fusion-trap-order|inlined-trap-order|greatest-bounds|returned-array-bounds|map-trap-order|map-source-bounds|softmax-bounds)
                 grep -F "array index out of bounds" "$work/trap.log" > /dev/null
                 ;;
-            divide-zero|divide-negative-zero|scaled-sum-zero)
+            divide-zero|divide-negative-zero|scaled-sum-zero|divide-before-bounds)
                 grep -F "real division by zero" "$work/trap.log" > /dev/null
                 ;;
             divide-overflow)

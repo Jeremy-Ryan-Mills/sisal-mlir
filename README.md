@@ -144,6 +144,27 @@ The vector map benchmarks validate every element against a separately rounded f3
 
 Softmax uses deterministic logits near 1,000. It requires bitwise agreement between modes and checks every probability against an ordered f32 reference with a relative tolerance of `2e-6` for math library rounding. The report also gives the maximum absolute error against an f64 reference and the absolute deviation of the probability sum from one. Ordered f32 summation can accumulate rounding error on long vectors.
 
+## Vulkan benchmarks
+
+After building the compiler, build the optional runner and use the same map workloads as the CPU benchmarks.
+
+```sh
+tests/gpu/vulkan.sh
+python3 tests/gpu/benchmarks.py
+python3 bench/vulkan.py --kernel relu_vector > build/vulkan-relu.json
+python3 bench/vulkan.py --kernel scale_bias_relu > build/vulkan-scale-bias-relu.json
+python3 bench/vulkan.py --kernel saxpy > build/vulkan-saxpy.json
+```
+
+Use `--device` to select a Vulkan physical device by index (default 0). The report identifies the device name, type, driver and timestamp resolution. Check the type before interpreting results. Mesa llvmpipe reports `Cpu`. The benchmark requires a compute queue with timestamp support.
+
+The runner compiles once with `-O1 --emit-spirv`, validates the shader and checks both execution paths bitwise against the CPU benchmark's f32 reference. For each size, compare `input_sha256`, `scalars` and `output_sha256` across reports. The sizes, three warmups per path, iterations per sample and 11 alternating samples follow the CPU protocol. Each sample is the mean time per call in nanoseconds.
+
+- `round_trip` measures a synchronous `Map::run` call with the host's steady clock, including staging copies, transfers, queue submission, dispatch, wait and readback.
+- `dispatch` uses Vulkan timestamps around the compute dispatch in a separate call. Inputs are already on the device at the first timestamp. The second timestamp precedes readback.
+
+Both paths reuse the pipeline, buffers and output vector. Compilation, device setup, validation and Python process overhead are outside the timings. CPU map timings include the native call from Python and result allocation and release. Compare the full round trip when the caller needs results in host memory.
+
 ## VS Code
 
 The [syntax highlighter](editors/vscode) recognizes `.sis` and `.sisal`. Try it from the repository root.

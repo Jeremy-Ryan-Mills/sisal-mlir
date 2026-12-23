@@ -14,3 +14,7 @@ target_compile_options(SisalVulkan PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_executable(sisal-vulkan-test ../../tests/gpu/host.cpp)
 target_link_libraries(sisal-vulkan-test PRIVATE SisalVulkan)
 target_compile_options(sisal-vulkan-test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+add_executable(sisal-vulkan-bench ../../bench/vulkan.cpp)
+target_link_libraries(sisal-vulkan-bench PRIVATE SisalVulkan)
+target_compile_options(sisal-vulkan-bench PRIVATE -Wall -Wextra -Wpedantic -Werror)

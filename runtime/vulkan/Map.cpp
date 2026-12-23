@@ -26,8 +26,7 @@ std::vector<uint32_t> readShader(const std::string &path) {
   return words;
 }
 
-uint32_t computeFamily(vk::PhysicalDevice physical) {
-  auto families = physical.getQueueFamilyProperties();
+uint32_t computeFamily(const std::vector<vk::QueueFamilyProperties> &families) {
   for (uint32_t i = 0; i < families.size(); ++i)
     if (families[i].queueFlags & vk::QueueFlagBits::eCompute)
       return i;
@@ -43,7 +42,8 @@ uint32_t groupCount(uint32_t count) {
 // Its dispatch loader has a different layout in debug and release builds.
 struct Map::State {
   State(const Kernel &kernel, size_t length, uint32_t deviceIndex);
-  void dispatch(const std::vector<std::vector<float>> &inputs,
+  void dispatch(vk::CommandBuffer commands,
+                const std::vector<std::vector<float>> &inputs,
                 const std::vector<float> &scalars, std::vector<float> &output);
   void createBuffers();
 
@@ -55,12 +55,13 @@ struct Map::State {
   Buffer allocate(vk::DeviceSize bytes, vk::BufferUsageFlags usage,
                   vk::MemoryPropertyFlags properties);
   void createPipeline(const Kernel &kernel);
-  void record(uint32_t queueFamily);
+  vk::CommandBuffer record(vk::QueryPool timestamps = {});
 
   uint32_t inputCount, scalarCount, count;
   vk::UniqueInstance instance;
   vk::PhysicalDevice physical;
   vk::PhysicalDeviceProperties deviceProperties;
+  uint32_t timestampValidBits;
   vk::UniqueDevice device;
   vk::Queue queue;
   std::vector<Buffer> staging, storage;
@@ -69,8 +70,9 @@ struct Map::State {
   vk::DescriptorSet descriptors;
   vk::UniquePipelineLayout pipelineLayout;
   vk::UniquePipeline pipeline;
+  vk::UniqueQueryPool queries;
   vk::UniqueCommandPool commandPool;
-  vk::CommandBuffer commands;
+  vk::CommandBuffer commands, timedCommands;
 };
 
 Map::Map(const Kernel &kernel, size_t length, uint32_t deviceIndex)
@@ -80,6 +82,18 @@ Map::~Map() = default;
 
 std::string Map::deviceName() const {
   return state->deviceProperties.deviceName.data();
+}
+
+DeviceInfo Map::deviceInfo() const {
+  const auto &properties = state->deviceProperties;
+  return {deviceName(),
+          vk::to_string(properties.deviceType),
+          properties.vendorID,
+          properties.deviceID,
+          properties.apiVersion,
+          properties.driverVersion,
+          state->timestampValidBits,
+          properties.limits.timestampPeriod};
 }
 
 Map::State::State(const Kernel &kernel, size_t length, uint32_t deviceIndex)
@@ -108,17 +122,20 @@ Map::State::State(const Kernel &kernel, size_t length, uint32_t deviceIndex)
       mapWorkgroupSize > limits.maxComputeWorkGroupSize[0] ||
       mapWorkgroupSize > limits.maxComputeWorkGroupInvocations)
     throw std::invalid_argument("map dispatch exceeds Vulkan workgroup limits");
+  auto families = physical.getQueueFamilyProperties();
+  uint32_t family = computeFamily(families);
+  timestampValidBits = families[family].timestampValidBits;
   if (!count)
     return;
 
-  uint32_t family = computeFamily(physical);
   float priority = 1.0F;
   vk::DeviceQueueCreateInfo queueInfo({}, family, 1, &priority);
   device = physical.createDeviceUnique({{}, queueInfo});
   queue = device->getQueue(family, 0);
   createBuffers();
   createPipeline(kernel);
-  record(family);
+  commandPool = device->createCommandPoolUnique({{}, family});
+  commands = record();
 }
 
 void Map::State::createBuffers() {
@@ -195,30 +212,42 @@ void Map::State::createPipeline(const Kernel &kernel) {
   pipeline = std::move(created.value);
 }
 
-void Map::State::record(uint32_t queueFamily) {
+vk::CommandBuffer Map::State::record(vk::QueryPool timestamps) {
   using Access = vk::AccessFlagBits;
   using Stage = vk::PipelineStageFlagBits;
-  commandPool = device->createCommandPoolUnique({{}, queueFamily});
-  commands = device
-                 ->allocateCommandBuffers(
-                     {*commandPool, vk::CommandBufferLevel::ePrimary, 1})
-                 .front();
+  auto commands = device
+                      ->allocateCommandBuffers(
+                          {*commandPool, vk::CommandBufferLevel::ePrimary, 1})
+                      .front();
   commands.begin(vk::CommandBufferBeginInfo{});
+  if (timestamps)
+    commands.resetQueryPool(timestamps, 0, 2);
   vk::BufferCopy vectorCopy(0, 0, count * sizeof(float));
   for (uint32_t i = 0; i < inputCount; ++i)
     commands.copyBuffer(*staging[i].handle, *storage[i].handle, vectorCopy);
   vk::BufferCopy paramsCopy(0, 0, (scalarCount + 1) * sizeof(uint32_t));
   commands.copyBuffer(*staging.back().handle, *storage.back().handle,
                       paramsCopy);
+  // In the timed buffer, keep both transfers outside the timestamp interval.
+  vk::PipelineStageFlags start = Stage::eComputeShader;
+  vk::PipelineStageFlags end = Stage::eComputeShader;
+  if (timestamps) {
+    start |= Stage::eTopOfPipe;
+    end |= Stage::eBottomOfPipe;
+  }
   commands.pipelineBarrier(
-      Stage::eTransfer, Stage::eComputeShader, {},
+      Stage::eTransfer, start, {},
       vk::MemoryBarrier(Access::eTransferWrite, Access::eShaderRead), {}, {});
   commands.bindPipeline(vk::PipelineBindPoint::eCompute, *pipeline);
   commands.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *pipelineLayout,
                               0, descriptors, {});
+  if (timestamps)
+    commands.writeTimestamp(Stage::eTopOfPipe, timestamps, 0);
   commands.dispatch(groupCount(count), 1, 1);
+  if (timestamps)
+    commands.writeTimestamp(Stage::eBottomOfPipe, timestamps, 1);
   commands.pipelineBarrier(
-      Stage::eComputeShader, Stage::eTransfer, {},
+      end, Stage::eTransfer, {},
       vk::MemoryBarrier(Access::eShaderWrite, Access::eTransferRead), {}, {});
   commands.copyBuffer(*storage[inputCount].handle, *staging[inputCount].handle,
                       vectorCopy);
@@ -226,28 +255,56 @@ void Map::State::record(uint32_t queueFamily) {
       Stage::eTransfer, Stage::eHost, {},
       vk::MemoryBarrier(Access::eTransferWrite, Access::eHostRead), {}, {});
   commands.end();
+  return commands;
 }
 
 void Map::run(const std::vector<std::vector<float>> &inputs,
               const std::vector<float> &scalars, std::vector<float> &output) {
-  if (inputs.size() != state->inputCount ||
-      scalars.size() != state->scalarCount)
+  state->dispatch(state->commands, inputs, scalars, output);
+}
+
+double Map::timeDispatchNs(const std::vector<std::vector<float>> &inputs,
+                           const std::vector<float> &scalars,
+                           std::vector<float> &output) {
+  if (!state->count)
+    throw std::invalid_argument("cannot time an empty Vulkan dispatch");
+  auto bits = state->timestampValidBits;
+  double period = state->deviceProperties.limits.timestampPeriod;
+  if (!bits || period <= 0)
+    throw std::runtime_error(
+        "Vulkan compute queue does not support timestamps");
+  if (!state->timedCommands) {
+    state->queries = state->device->createQueryPoolUnique(
+        {{}, vk::QueryType::eTimestamp, 2});
+    state->timedCommands = state->record(*state->queries);
+  }
+  state->dispatch(state->timedCommands, inputs, scalars, output);
+  uint64_t ticks[2];
+  auto result = state->device->getQueryPoolResults(
+      *state->queries, 0, 2, sizeof(ticks), ticks, sizeof(uint64_t),
+      vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWait);
+  if (result != vk::Result::eSuccess)
+    throw std::runtime_error("cannot read Vulkan timestamps: " +
+                             vk::to_string(result));
+  // Subtract modulo the queue's counter width, including a possible wrap.
+  uint64_t mask = std::numeric_limits<uint64_t>::max() >> (64 - bits);
+  return ((ticks[1] - ticks[0]) & mask) * period;
+}
+
+void Map::State::dispatch(vk::CommandBuffer commands,
+                          const std::vector<std::vector<float>> &inputs,
+                          const std::vector<float> &scalars,
+                          std::vector<float> &output) {
+  if (inputs.size() != inputCount || scalars.size() != scalarCount)
     throw std::invalid_argument("argument count does not match map signature");
   for (const auto &input : inputs)
-    if (input.size() != state->count)
+    if (input.size() != count)
       throw std::invalid_argument(
           "input slice length does not match map length");
-  if (!state->count) {
+  if (!count) {
     output.clear();
     return;
   }
-
-  state->dispatch(inputs, scalars, output);
-}
-
-void Map::State::dispatch(const std::vector<std::vector<float>> &inputs,
-                          const std::vector<float> &scalars,
-                          std::vector<float> &output) {
   size_t bytes = count * sizeof(float);
   for (uint32_t i = 0; i < inputCount; ++i) {
     auto memory = *staging[i].memory;

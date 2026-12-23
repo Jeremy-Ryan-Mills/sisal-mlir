@@ -64,7 +64,7 @@ ctest --test-dir build/compiler --output-on-failure
 tests/native/run.sh
 ```
 
-The native tests require x86-64 Linux and LLVM tools on `PATH`. They compile and execute the kernels and check runtime traps.
+The native tests require x86-64 Linux and LLVM tools on `PATH`. They compile and execute the kernels and check runtime traps. Native failures report the SISAL source path, line, column and reason to stderr before aborting. Array bounds errors include the logical index and inclusive range. An upper bound below the lower bound denotes an empty range. Diagnostics use the POSIX `dprintf` function from libc.
 
 ## CPU benchmarks
 

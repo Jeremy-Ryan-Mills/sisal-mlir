@@ -59,6 +59,18 @@ build/compiler/sisalc -O1 --parallel --emit-mlir examples/scale_bias_relu.sis | 
   mlir-opt --gpu-map-parallel-loops --convert-parallel-loops-to-gpu --gpu-kernel-outlining
 ```
 
+### Standalone GPU kernels
+
+`--emit-gpu` produces a device-only MLIR `gpu.module` with one kernel. The file must define one function taking one or more real arrays, optional real scalars and two final integer parameters for the inclusive range. Its result must be a single real array map after optimization. Use `-O1` to fuse eligible maps first. Reads must use the loop index. Reductions, checked arithmetic and guarded reads are diagnosed at the source.
+
+```sh
+build/compiler/sisalc -O1 --emit-gpu examples/scale_bias_relu.sis | mlir-opt --verify-each
+```
+
+The host must validate the requested range against each input and supply contiguous slices starting at the logical lower bound. Pass the slices in declaration order, a separate output buffer, then a buffer of 32-bit words containing the element count followed by the raw f32 bits of each scalar in declaration order. The output inherits the lower bound. For zero elements, skip the launch and use origin 1.
+
+Dispatch `ceil(count / 128)` workgroups of 128 threads along x with y and z set to one. The kernel guards the last partial group. The count must fit a 32-bit unsigned integer and the buffers and dispatch must fit the selected device.
+
 ## Array results from C and C++
 
 The generated header passes a writable result pointer first for functions such as [vector ReLU](examples/relu.sis). Inputs remain borrowed for the duration of the call. Each result owns contiguous storage and carries its logical lower bound separately. Returning an input copies its storage and preserves its origin. Pass `&result.array` and `result.origin` to reuse the vector in another call.

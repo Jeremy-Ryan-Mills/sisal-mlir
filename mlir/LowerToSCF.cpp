@@ -1,3 +1,4 @@
+#include "RangeUtils.h"
 #include "Sisal.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
@@ -90,10 +91,119 @@ Value extremum(OpBuilder &builder, Location loc, Operation *op, Value current,
   return builder.create<arith::MinSIOp>(loc, current, term);
 }
 
+Value arrayLength(OpBuilder &b, sisal::LoadOp load) {
+  Location loc = load.getLoc();
+  Value size = b.create<memref::DimOp>(loc, load.getArray(), 0);
+  return b.create<arith::IndexCastUIOp>(loc, b.getI64Type(), size);
+}
+
+void checkOffset(OpBuilder &b, Location loc, Value offset, Value length) {
+  // The unsigned comparison also rejects negative offsets.
+  Value valid =
+      b.create<arith::CmpIOp>(loc, arith::CmpIPredicate::ult, offset, length);
+  b.create<cf::AssertOp>(loc, valid, "array index out of bounds");
+}
+
+enum class Access { Checked, Proven };
+
+void lowerLoad(IRRewriter &rewriter, sisal::LoadOp op, Access access) {
+  OpBuilder::InsertionGuard guard(rewriter);
+  rewriter.setInsertionPoint(op);
+  Location loc = op.getLoc();
+  Value index = rewriter.create<arith::ExtSIOp>(loc, rewriter.getI64Type(),
+                                                op.getIndex());
+  Value origin = rewriter.create<arith::ExtSIOp>(loc, rewriter.getI64Type(),
+                                                 op.getOrigin());
+  Value offset = rewriter.create<arith::SubIOp>(loc, index, origin);
+  if (access == Access::Checked)
+    checkOffset(rewriter, loc, offset, arrayLength(rewriter, op));
+  Value pos =
+      rewriter.create<arith::IndexCastOp>(loc, rewriter.getIndexType(), offset);
+  rewriter.replaceOpWithNewOp<memref::LoadOp>(op, op.getArray(),
+                                              ValueRange{pos});
+}
+
+void checkInputRanges(IRRewriter &rewriter, Bounds bounds,
+                      ArrayRef<sisal::LoadOp> loads) {
+  // An input either fails at the first iteration or at its exclusive end.
+  // Capping at the loop end also makes empty loops skip every assertion.
+  struct Input {
+    Location loc;
+    Value origin, length;
+  };
+  SmallVector<Input> inputs;
+  Value firstInvalid = bounds.end;
+  for (auto load : loads) {
+    Location loc = load.getLoc();
+    Value origin = rewriter.create<arith::ExtSIOp>(loc, rewriter.getI64Type(),
+                                                   load.getOrigin());
+    Value length = arrayLength(rewriter, load);
+    inputs.push_back({loc, origin, length});
+    Value offset = rewriter.create<arith::SubIOp>(loc, bounds.lower, origin);
+    Value startsInside = rewriter.create<arith::CmpIOp>(
+        loc, arith::CmpIPredicate::ult, offset, length);
+    Value end = rewriter.create<arith::AddIOp>(loc, origin, length);
+    Value failure =
+        rewriter.create<arith::SelectOp>(loc, startsInside, end, bounds.lower);
+    firstInvalid = rewriter.create<arith::MinSIOp>(loc, firstInvalid, failure);
+  }
+
+  // Replay checks in source order only at the first failing index. Checking
+  // each array's entire range in turn could report the wrong read.
+  Location loc = inputs.front().loc;
+  Value failed = rewriter.create<arith::CmpIOp>(loc, arith::CmpIPredicate::slt,
+                                                firstInvalid, bounds.end);
+  rewriter.create<scf::IfOp>(loc, failed, [&](OpBuilder &b, Location loc) {
+    for (const auto &input : inputs) {
+      Value offset =
+          b.create<arith::SubIOp>(input.loc, firstInvalid, input.origin);
+      checkOffset(b, input.loc, offset, input.length);
+    }
+    b.create<scf::YieldOp>(loc);
+  });
+}
+
+template <typename Range>
+void prepareLoads(IRRewriter &rewriter, Range op, Bounds bounds) {
+  Block &body = op.getBody().front();
+  SmallVector<sisal::LoadOp> proven, inputs;
+  // A checked integer sum can overflow before a later out-of-bounds read.
+  bool canHoist = !isa<sisal::OrderedSumOp>(op.getOperation()) ||
+                  op->getResult(0).getType().isF32();
+  for (Operation &inst : body.without_terminator()) {
+    auto load = dyn_cast<sisal::LoadOp>(inst);
+    if (!load) {
+      canHoist &= sisal::nonTrappingScalar(inst);
+      continue;
+    }
+    if (load.getIndex() != body.getArgument(0) ||
+        load.getOrigin().getParentBlock() == &body ||
+        load.getArray().getParentBlock() == &body) {
+      canHoist = false;
+      continue;
+    }
+    auto producer = load.getArray().getDefiningOp<sisal::ArrayOfOp>();
+    if (producer && load.getOrigin() == producer.getOrigin() &&
+        sisal::sameBound(op.getLower(), producer.getLower()) &&
+        sisal::sameBound(op.getUpper(), producer.getUpper()))
+      proven.push_back(load);
+    else
+      inputs.push_back(load);
+  }
+  if (canHoist && !inputs.empty()) {
+    checkInputRanges(rewriter, bounds, inputs);
+    proven.append(inputs);
+  }
+  for (auto load : proven)
+    lowerLoad(rewriter, load, Access::Proven);
+}
+
 template <typename Reduction>
-void lowerReduction(IRRewriter &rewriter, Reduction op) {
+void lowerReduction(IRRewriter &rewriter, Reduction op, bool hoistBounds) {
   Location loc = op.getLoc();
   Bounds bounds = widenBounds(rewriter, loc, op.getLower(), op.getUpper());
+  if (hoistBounds)
+    prepareLoads(rewriter, op, bounds);
   Value initial = reductionIdentity(rewriter, op);
   auto loop = rewriter.create<scf::ForOp>(
       loc, bounds.lower, bounds.end, bounds.step, ValueRange{initial},
@@ -116,7 +226,7 @@ void lowerReduction(IRRewriter &rewriter, Reduction op) {
   rewriter.replaceOp(op, loop.getResults());
 }
 
-void lowerArrayOf(IRRewriter &rewriter, sisal::ArrayOfOp op) {
+void lowerArrayOf(IRRewriter &rewriter, sisal::ArrayOfOp op, bool hoistBounds) {
   Location loc = op.getLoc();
   Bounds bounds = widenBounds(rewriter, loc, op.getLower(), op.getUpper());
   Value nonempty = rewriter.create<arith::CmpIOp>(
@@ -132,6 +242,8 @@ void lowerArrayOf(IRRewriter &rewriter, sisal::ArrayOfOp op) {
 
   Value array =
       sisal::allocateArray(rewriter, loc, op.getArray().getType(), size);
+  if (hoistBounds)
+    prepareLoads(rewriter, op, bounds);
 
   rewriter.create<scf::ForOp>(
       loc, bounds.lower, bounds.end, bounds.step, ValueRange{},
@@ -145,29 +257,14 @@ void lowerArrayOf(IRRewriter &rewriter, sisal::ArrayOfOp op) {
   rewriter.replaceOp(op, {array, origin});
 }
 
-void lowerLoad(IRRewriter &rewriter, sisal::LoadOp op) {
-  Location loc = op.getLoc();
-  Value index = rewriter.create<arith::ExtSIOp>(loc, rewriter.getI64Type(),
-                                                op.getIndex());
-  Value lower = rewriter.create<arith::ExtSIOp>(loc, rewriter.getI64Type(),
-                                                op.getOrigin());
-  Value offset = rewriter.create<arith::SubIOp>(loc, index, lower);
-  Value zero = rewriter.create<arith::ConstantIndexOp>(loc, 0);
-  Value size = rewriter.create<memref::DimOp>(loc, op.getArray(), zero);
-  Value length =
-      rewriter.create<arith::IndexCastUIOp>(loc, rewriter.getI64Type(), size);
-  // Unsigned comparison rejects negative offsets as well.
-  Value valid = rewriter.create<arith::CmpIOp>(loc, arith::CmpIPredicate::ult,
-                                               offset, length);
-  rewriter.create<cf::AssertOp>(loc, valid, "array index out of bounds");
-  Value pos =
-      rewriter.create<arith::IndexCastOp>(loc, rewriter.getIndexType(), offset);
-  rewriter.replaceOpWithNewOp<memref::LoadOp>(op, op.getArray(),
-                                              ValueRange{pos});
-}
-
 struct LowerToSCFPass : PassWrapper<LowerToSCFPass, OperationPass<ModuleOp>> {
   MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(LowerToSCFPass)
+
+  LowerToSCFPass() = default;
+  LowerToSCFPass(const LowerToSCFPass &other) : PassWrapper(other) {}
+  Option<bool> hoistBounds{
+      *this, "hoist-bounds",
+      llvm::cl::desc("Prove or hoist direct range checks")};
 
   StringRef getArgument() const final { return "lower-sisal-to-scf"; }
   StringRef getDescription() const final {
@@ -181,31 +278,36 @@ struct LowerToSCFPass : PassWrapper<LowerToSCFPass, OperationPass<ModuleOp>> {
 
   void runOnOperation() final {
     IRRewriter rewriter(&getContext());
-    // Lower inner loops before transferring their containing block to SCF.
-    getOperation().walk<WalkOrder::PostOrder>([&](Operation *op) {
-      if (auto array = dyn_cast<sisal::ArrayOfOp>(op)) {
-        rewriter.setInsertionPoint(op);
-        lowerArrayOf(rewriter, array);
-      } else if (auto load = dyn_cast<sisal::LoadOp>(op)) {
-        rewriter.setInsertionPoint(op);
-        lowerLoad(rewriter, load);
-      } else if (auto sum = dyn_cast<sisal::OrderedSumOp>(op)) {
-        rewriter.setInsertionPoint(op);
-        lowerReduction(rewriter, sum);
-      } else if (auto greatest = dyn_cast<sisal::OrderedGreatestOp>(op)) {
-        rewriter.setInsertionPoint(op);
-        lowerReduction(rewriter, greatest);
-      } else if (auto least = dyn_cast<sisal::OrderedLeastOp>(op)) {
-        rewriter.setInsertionPoint(op);
-        lowerReduction(rewriter, least);
-      }
+    // Lower consumers while their producers still expose the original ranges,
+    // and inner loops before transferring their containing block to SCF.
+    SmallVector<Operation *> ranges;
+    getOperation().walk<WalkOrder::PreOrder>([&](Operation *op) {
+      if (isa<sisal::ArrayOfOp, sisal::OrderedSumOp, sisal::OrderedGreatestOp,
+              sisal::OrderedLeastOp>(op))
+        ranges.push_back(op);
+    });
+    for (Operation *op : llvm::reverse(ranges)) {
+      rewriter.setInsertionPoint(op);
+      if (auto array = dyn_cast<sisal::ArrayOfOp>(op))
+        lowerArrayOf(rewriter, array, hoistBounds);
+      else if (auto sum = dyn_cast<sisal::OrderedSumOp>(op))
+        lowerReduction(rewriter, sum, hoistBounds);
+      else if (auto greatest = dyn_cast<sisal::OrderedGreatestOp>(op))
+        lowerReduction(rewriter, greatest, hoistBounds);
+      else
+        lowerReduction(rewriter, cast<sisal::OrderedLeastOp>(op), hoistBounds);
+    }
+    getOperation().walk([&](sisal::LoadOp load) {
+      lowerLoad(rewriter, load, Access::Checked);
     });
   }
 };
 } // namespace
 
-std::unique_ptr<mlir::Pass> sisal::createLowerToSCFPass() {
-  return std::make_unique<LowerToSCFPass>();
+std::unique_ptr<mlir::Pass> sisal::createLowerToSCFPass(bool hoistBounds) {
+  auto pass = std::make_unique<LowerToSCFPass>();
+  pass->hoistBounds = hoistBounds;
+  return pass;
 }
 
 void sisal::registerLowerToSCFPass() { PassRegistration<LowerToSCFPass>(); }

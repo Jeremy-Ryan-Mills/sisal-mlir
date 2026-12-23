@@ -473,6 +473,29 @@ class FrontendTests(unittest.TestCase):
         self.assertIn('loc("examples/dot_product.sis":5:14)', ir)
         self.assertNotIn("memref.alloc", ir)
 
+    def test_range_checks(self):
+        for name, checks in [("dot_product", 2), ("squared_distance", 2),
+                             ("scale_bias_relu", 1), ("relu_array_sum", 1)]:
+            with self.subTest(name=name):
+                result = invoke(["-O1", "--emit-mlir", f"examples/{name}.sis"])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                before, body = result.stdout.split("scf.for ")
+                self.assertEqual(before.count("array index out of bounds"), checks)
+                self.assertNotIn("array index out of bounds", body)
+                self.assertNotIn("memref.dim", body)
+                self.assertEqual(body.count("memref.load "), checks)
+
+        for term in ["a[i + 1]", "a[lo]", "if i > lo then a[i] else 0.0 end if",
+                     "a[i] / a[i]"]:
+            with self.subTest(term=term):
+                source = ("function f(a:array [real]; lo, hi:integer returns real) "
+                          f"for i in lo, hi returns value of sum {term} end for end function")
+                result = invoke(["-O1", "--emit-mlir", "-"], source)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                before, body = result.stdout.split("scf.for ")
+                self.assertNotIn("array index out of bounds", before)
+                self.assertIn("array index out of bounds", body)
+
     def test_squared_distance(self):
         ir = self.emit("examples/squared_distance.sis")
         self.assertEqual(ir.count("scf.for "), 2)
@@ -564,6 +587,8 @@ class FrontendTests(unittest.TestCase):
             self.assertEqual(result.stdout.count("memref.alloc("), temporaries + 1)
             self.assertEqual(result.stdout.count("memref.dealloc "), temporaries)
             self.assertEqual(result.stdout.count("math.exp "), 1)
+            self.assertEqual(result.stdout.count("array index out of bounds"),
+                             5 if mode == "-O0" else 2)
             self.assertIn("arith.maximumf", result.stdout)
             self.assertIn("arith.divf", result.stdout)
             self.assertIn("real division by zero", result.stdout)

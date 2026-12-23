@@ -35,6 +35,8 @@ The [ReLU array example](examples/relu_array_sum.sis) applies a conditional to e
 
 Consecutive array maps can also fuse. [Scale, bias and ReLU](examples/scale_bias_relu.sis) produces one loop and allocates only its result at `-O1`. The maps must use the same range, and the second must read the first at the current index without any additional trapping work. An intermediate used elsewhere stays materialized. Run `sisal-opt --fuse-sisal-array-maps` to apply this pass independently.
 
+At `-O1`, a direct read of an array produced over the same range and origin needs no bounds check. For unconditional reads at the loop index, the compiler can check all input ranges before iterating when no other operation can trap. It reports the first failing index and breaks ties in source order. Guarded or indirect reads retain their checks. The standalone pass accepts `sisal-opt --lower-sisal-to-scf=hoist-bounds`.
+
 The [vector softmax example](examples/softmax.sis) subtracts the maximum before exponentiating so large finite inputs cannot overflow the exponential. At `-O1` the shift and exponential share a loop. The sum and final division reuse the same weights. An empty range returns an empty vector. With a finite maximum, negative infinities receive zero weight. A NaN, a positive infinity or an all-negative-infinity range yields NaN probabilities.
 
 ## Array results from C and C++

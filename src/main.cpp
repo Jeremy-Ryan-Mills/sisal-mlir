@@ -92,7 +92,7 @@ int run(int argc, char **argv) {
         passes.addPass(sisal::createFuseArrayReductionPass());
       }
       if (mode != "--emit-sisal")
-        passes.addPass(sisal::createLowerToSCFPass());
+        passes.addPass(sisal::createLowerToSCFPass(optimize));
       if (mlir::failed(passes.run(*module)))
         return 1;
     }

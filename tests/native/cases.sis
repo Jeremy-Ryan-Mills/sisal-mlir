@@ -2,6 +2,10 @@ function range_sum(lo, hi : integer returns integer)
     for i in lo, hi returns value of sum i end for
 end function
 
+function sum_integers(a: array [integer]; n: integer returns integer)
+    for i in 1, n returns value of sum a[i] end for
+end function
+
 function range_greatest(lo, hi: integer returns integer)
     for i in lo, hi returns value of greatest i end for
 end function

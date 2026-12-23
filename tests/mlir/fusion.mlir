@@ -1,4 +1,7 @@
 // CHECK-LABEL: func.func @matching
+// BOUNDS-LABEL: func.func @matching
+// BOUNDS-NOT: array index out of bounds
+// BOUNDS: return
 // CHECK-NOT: "sisal.array_of"
 // CHECK: "sisal.ordered_sum"
 // CHECK: arith.addf
@@ -21,6 +24,9 @@ func.func @matching(%lo: i32, %hi: i32, %x: f32) -> f32 {
 }
 
 // CHECK-LABEL: func.func @wrong_origin
+// BOUNDS-LABEL: func.func @wrong_origin
+// BOUNDS: array index out of bounds
+// BOUNDS: scf.for
 // CHECK: "sisal.array_of"
 // CHECK: "sisal.ordered_sum"
 // CHECK: "sisal.load"

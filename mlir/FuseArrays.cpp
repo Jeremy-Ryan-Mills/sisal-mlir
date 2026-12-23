@@ -1,30 +1,15 @@
+#include "RangeUtils.h"
 #include "Sisal.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
-#include "mlir/Dialect/Math/IR/Math.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/IRMapping.h"
-#include "mlir/IR/Matchers.h"
 #include "mlir/IR/PatternMatch.h"
 
 using namespace mlir;
 
 namespace {
-bool sameBound(Value lhs, Value rhs) {
-  if (lhs == rhs)
-    return true;
-  APInt left, right;
-  return matchPattern(lhs, m_ConstantInt(&left)) &&
-         matchPattern(rhs, m_ConstantInt(&right)) && left == right;
-}
-
-bool nonTrappingScalar(Operation &op) {
-  return isa<arith::ConstantOp, arith::AddFOp, arith::SubFOp, arith::MulFOp,
-             arith::NegFOp, arith::CmpFOp, arith::SelectOp, math::ExpOp,
-             math::SqrtOp>(op);
-}
-
 bool supportedProducer(Operation &op) {
   // Clone the whole conditional so a checked read stays in its original arm.
   if (isa<scf::IfOp>(op))
@@ -32,7 +17,7 @@ bool supportedProducer(Operation &op) {
       return region.empty() || llvm::all_of(region.front().without_terminator(),
                                             supportedProducer);
     });
-  return nonTrappingScalar(op) ||
+  return sisal::nonTrappingScalar(op) ||
          isa<sisal::LoadOp, cf::AssertOp, arith::AddIOp, arith::SubIOp,
              arith::MulIOp, arith::ExtSIOp, arith::TruncIOp, arith::CmpIOp,
              arith::DivFOp, arith::OrIOp, arith::XOrIOp>(op);
@@ -52,14 +37,14 @@ void fuse(IRRewriter &rewriter, Consumer consumer) {
         return;
       producer = array;
       reads.push_back(load);
-    } else if (!nonTrappingScalar(op)) {
+    } else if (!sisal::nonTrappingScalar(op)) {
       return;
     }
   }
   if (!producer || producer->getBlock() != consumer->getBlock() ||
       !producer->isBeforeInBlock(consumer) ||
-      !sameBound(producer.getLower(), consumer.getLower()) ||
-      !sameBound(producer.getUpper(), consumer.getUpper()))
+      !sisal::sameBound(producer.getLower(), consumer.getLower()) ||
+      !sisal::sameBound(producer.getUpper(), consumer.getUpper()))
     return;
 
   // Moving the producer past other work could reorder a trap or memory access.

@@ -1,4 +1,5 @@
 #include "LLVM.h"
+#include "RuntimeChecks.h"
 #include "mlir/Conversion/ArithToLLVM/ArithToLLVM.h"
 #include "mlir/Conversion/ControlFlowToLLVM/ControlFlowToLLVM.h"
 #include "mlir/Conversion/FuncToLLVM/ConvertFuncToLLVMPass.h"
@@ -97,8 +98,12 @@ void checkCInterfaces(ModuleOp module) {
 std::unique_ptr<llvm::Module> lowerModule(mlir::ModuleOp module,
                                           llvm::LLVMContext &llvmContext) {
   auto &context = *module.getContext();
+  mlir::PassManager controlFlow(&context);
+  controlFlow.addPass(mlir::createConvertSCFToCFPass());
+  if (mlir::failed(controlFlow.run(module)))
+    return nullptr;
+  sisal::lowerRuntimeChecks(module);
   mlir::PassManager passes(&context);
-  passes.addPass(mlir::createConvertSCFToCFPass());
   // Preserve constant dimension indices until memref lowering. Converting
   // arithmetic first can introduce per-iteration metadata stack allocations.
   passes.addPass(mlir::createFinalizeMemRefToLLVMConversionPass());
@@ -108,6 +113,7 @@ std::unique_ptr<llvm::Module> lowerModule(mlir::ModuleOp module,
   if (mlir::failed(passes.run(module)))
     return nullptr;
   checkCInterfaces(module);
+  sisal::lowerRuntimeChecks(module);
   mlir::PassManager finish(&context);
   finish.addPass(mlir::createConvertControlFlowToLLVMPass());
   finish.addPass(mlir::createReconcileUnrealizedCastsPass());

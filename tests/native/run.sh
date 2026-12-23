@@ -20,15 +20,16 @@ FileCheck tests/mlir/fusion.mlir --input-file="$work/fused.mlir"
 build/compiler/mlir/sisal-opt --fuse-sisal-array-maps tests/mlir/fusion.mlir -o "$work/maps.mlir"
 FileCheck tests/mlir/fusion.mlir --check-prefix=MAP --input-file="$work/maps.mlir"
 
+# A percent sign in the source path must be printed literally in diagnostics.
 cat examples/dot_product.sis examples/squared_distance.sis examples/squared_distance_helpers.sis \
-    examples/relu.sis examples/scale_bias_relu.sis examples/softmax.sis tests/native/cases.sis > "$work/cases.sis"
+    examples/relu.sis examples/scale_bias_relu.sis examples/softmax.sis tests/native/cases.sis > "$work/cases%s.sis"
 cat tests/native/conditionals.sis examples/relu_sum.sis examples/relu_array_sum.sis > "$work/conditionals.sis"
-build/compiler/sisalc --emit-header "$work/cases.sis" > "$work/cases.h"
+build/compiler/sisalc --emit-header "$work/cases%s.sis" > "$work/cases.h"
 build/compiler/sisalc --emit-header tests/native/calls.sis > "$work/calls.h"
 build/compiler/sisalc --emit-header "$work/conditionals.sis" > "$work/conditionals.h"
 build/compiler/sisalc --emit-header examples/squared_distance.sis > "$work/squared-distance.h"
 for mode in -O0 -O1; do
-    build/compiler/sisalc "$mode" --emit-obj "$work/cases.sis" > "$work/cases.o"
+    build/compiler/sisalc "$mode" --emit-obj "$work/cases%s.sis" > "$work/cases.o"
     build/compiler/sisalc "$mode" --emit-obj tests/native/calls.sis > "$work/calls.o"
     build/compiler/sisalc "$mode" --emit-obj "$work/conditionals.sis" > "$work/conditionals.o"
     "${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror -I "$work" tests/native/host.cpp "$work/cases.o" "$work/calls.o" "$work/conditionals.o" -lm -o "$work/host"
@@ -42,7 +43,7 @@ for mode in -O0 -O1; do
         "$work/host"
         # Limit the trap subprocesses to 256 MiB so the full i32 range allocation fails deterministically.
         ulimit -v 262144
-        for case in below-origin past-end wide-offset sum-overflow product-overflow \
+        for case in below-origin past-end second-array wide-offset sum-overflow product-overflow \
             array-below array-above array-empty array-allocation fused-source-bounds \
             fusion-trap-order call-bounds call-overflow conditional-overflow \
             conditional-bounds guarded-sum-bounds factorial-overflow helper-bounds \
@@ -52,14 +53,27 @@ for mode in -O0 -O1; do
             null-descriptor null-result negative-input-length bad-offset bad-stride \
             null-base null-data unaligned-data; do
             status=0
-            "$work/host" "$case" > "$work/trap.log" 2>&1 || status=$?
-            # The LLVM lowering of cf.assert calls abort (SIGABRT = 6 on Linux).
-            if [ "$status" -ne 134 ]; then
-                cat "$work/trap.log" >&2
-                echo "$case: expected SIGABRT, got status $status" >&2
+            "$work/host" "$case" > "$work/trap.out" 2> "$work/trap.log" || status=$?
+            # SIGABRT = 6 on Linux. A redirected diagnostic must survive abort.
+            if [ "$status" -ne 134 ] || [ -s "$work/trap.out" ] ||
+                ! grep -Eq '\.sis:[0-9]+:[0-9]+: runtime error: ' "$work/trap.log"; then
+                cat "$work/trap.out" "$work/trap.log" >&2
+                echo "$case: expected SIGABRT and a source diagnostic on stderr, got status $status" >&2
                 exit 1
             fi
             case "$case" in
+            below-origin)
+                grep -Fx "$work/cases%s.sis:5:14: runtime error: array index out of bounds (index 1, bounds [2, 2])" "$work/trap.log" > /dev/null
+                ;;
+            second-array)
+                grep -Fx "$work/cases%s.sis:5:21: runtime error: array index out of bounds (index 1, bounds [-2, -2])" "$work/trap.log" > /dev/null
+                ;;
+            wide-offset)
+                grep -F "index 1, bounds [-2147483648, -2147483648]" "$work/trap.log" > /dev/null
+                ;;
+            array-empty)
+                grep -F "index 1, bounds [1, 0]" "$work/trap.log" > /dev/null
+                ;;
             fusion-trap-order|inlined-trap-order|greatest-bounds|returned-array-bounds|map-trap-order|map-source-bounds|softmax-bounds)
                 grep -F "array index out of bounds" "$work/trap.log" > /dev/null
                 ;;

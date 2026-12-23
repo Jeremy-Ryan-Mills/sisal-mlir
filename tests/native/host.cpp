@@ -1,6 +1,5 @@
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -181,14 +180,13 @@ int main(int argc, char **argv) {
   constexpr int32_t min = std::numeric_limits<int32_t>::min();
   constexpr int32_t max = std::numeric_limits<int32_t>::max();
   if (argc > 1) {
-    // MLIR's assert lowering prints to stdout immediately before aborting.
-    if (std::setvbuf(stdout, nullptr, _IONBF, 0) != 0)
-      return 1;
     std::string_view test = argv[1];
     if (test == "below-origin")
       dot({1.0}, 2, {1.0}, 1, 1);
     else if (test == "past-end")
       dot({1.0}, 1, {1.0}, 1, 2);
+    else if (test == "second-array")
+      dot({1.0}, 1, {1.0}, -2, 1);
     else if (test == "wide-offset")
       dot({1.0}, min, {1.0}, 1, 1);
     else if (test == "sum-overflow")

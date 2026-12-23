@@ -27,7 +27,7 @@ namespace {
 constexpr std::string_view usage =
     "usage: sisalc [-O0|-O1] [--parallel] "
     "<--check|--emit-header|--emit-sisal|--emit-mlir|"
-    "--emit-gpu|--emit-llvm|--emit-obj> <source.sis|->";
+    "--emit-gpu|--emit-spirv|--emit-llvm|--emit-obj> <source.sis|->";
 
 int run(int argc, char **argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--help") {
@@ -57,7 +57,7 @@ int run(int argc, char **argv) {
     return 1;
   }
   std::string_view mode(argv[first]);
-  bool device = mode == "--emit-gpu";
+  bool device = mode == "--emit-gpu" || mode == "--emit-spirv";
   if (!device && mode != "--check" && mode != "--emit-mlir" &&
       mode != "--emit-sisal" && mode != "--emit-llvm" && mode != "--emit-obj" &&
       mode != "--emit-header") {
@@ -109,6 +109,8 @@ int run(int argc, char **argv) {
     }
     if (device && mlir::failed(sisal::lowerToGPU(*module)))
       return 1;
+    if (mode == "--emit-spirv")
+      return mlir::succeeded(sisal::emitSPIRV(*module)) ? 0 : 1;
     if (mode == "--emit-obj")
       return mlir::succeeded(sisal::emitObject(*module)) ? 0 : 1;
     if (mode == "--emit-llvm")

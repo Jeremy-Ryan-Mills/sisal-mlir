@@ -1,6 +1,6 @@
 # SISAL-MLIR
 
-SISAL-MLIR is an experimental C++ compiler for a numerical subset of SISAL 1.2. Its frontend builds the SISAL MLIR dialect in memory, then runs a native lowering pass for CPU execution. The [dot product](examples/dot_product.sis) compiles to a single loop that multiplies and sums array elements without allocating a temporary array. GPU code generation is a longer-term goal.
+SISAL-MLIR is an experimental C++ compiler for a numerical subset of SISAL 1.2. Its frontend builds the SISAL MLIR dialect in memory. It can produce native CPU objects and standalone GPU kernels for independent array maps. The [dot product](examples/dot_product.sis) compiles to a single CPU loop that multiplies and sums array elements without allocating a temporary array.
 
 ## Try it
 
@@ -52,7 +52,7 @@ Each iteration writes one distinct position in a fresh result. The compiler prov
 
 The native CPU backend lowers these parallel loops to serial control flow for `--emit-llvm` and `--emit-obj`. The flag exposes parallelism for downstream MLIR passes. It does not launch threads or require an accelerator runtime.
 
-To inspect a GPU kernel in MLIR, use the mapping and outlining passes in the pinned toolchain. This command stops at `gpu.launch_func` and `gpu.func`. Device memory transfers, target code generation and execution are still outside the compiler.
+To inspect the host and device portions of a mapped loop, use the mapping and outlining passes in the pinned toolchain. This command stops at `gpu.launch_func` and `gpu.func`.
 
 ```sh
 build/compiler/sisalc -O1 --parallel --emit-mlir examples/scale_bias_relu.sis | \
@@ -70,6 +70,16 @@ build/compiler/sisalc -O1 --emit-gpu examples/scale_bias_relu.sis | mlir-opt --v
 The host must validate the requested range against each input and supply contiguous slices starting at the logical lower bound. Pass the slices in declaration order, a separate output buffer, then a buffer of 32-bit words containing the element count followed by the raw f32 bits of each scalar in declaration order. The output inherits the lower bound. For zero elements, skip the launch and use origin 1.
 
 Dispatch `ceil(count / 128)` workgroups of 128 threads along x with y and z set to one. The kernel guards the last partial group. The count must fit a 32-bit unsigned integer and the buffers and dispatch must fit the selected device.
+
+Use `--emit-spirv` to compile the same kernel into a Vulkan 1.1 compute shader. Its entry point is `sisal_<function>`, with storage buffers in descriptor set 0 at consecutive bindings starting at 0 in the order above. The compiler preserves source locations and marks multiply, add and subtract with `NoContraction`. Device handling of subnormal values and rounding of `exp` and `sqrt` can differ from the CPU.
+
+```sh
+build/compiler/sisalc -O1 --emit-spirv examples/scale_bias_relu.sis > build/scale-bias-relu.spv
+spirv-val --target-env vulkan1.1 build/scale-bias-relu.spv
+tests/gpu/spirv.sh
+```
+
+Shader validation uses `spirv-val` and `spirv-dis` from `spirv-tools`. Compilation and validation work without a GPU.
 
 ## Array results from C and C++
 

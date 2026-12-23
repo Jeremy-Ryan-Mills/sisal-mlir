@@ -50,7 +50,7 @@ for mode in -O0 -O1; do
             fusion-trap-order call-bounds call-overflow conditional-overflow \
             conditional-bounds guarded-sum-bounds factorial-overflow helper-bounds \
             inlined-trap-order negate-overflow divide-zero divide-negative-zero \
-            divide-overflow scaled-sum-zero greatest-bounds returned-array-bounds \
+            divide-overflow scaled-sum-zero greatest-bounds fused-least-bounds returned-array-bounds \
             negative-length copy-size-overflow map-trap-order map-source-bounds softmax-bounds \
             null-descriptor null-result negative-input-length bad-offset bad-stride \
             null-base null-data unaligned-data second-ends-first sum-before-bounds divide-before-bounds; do
@@ -84,6 +84,9 @@ for mode in -O0 -O1; do
                 ;;
             array-empty)
                 grep -F "index 1, bounds [1, 0]" "$work/trap.log" > /dev/null
+                ;;
+            fused-least-bounds)
+                grep -F "array index out of bounds (index 0, bounds [-1, -1])" "$work/trap.log" > /dev/null
                 ;;
             fusion-trap-order|inlined-trap-order|greatest-bounds|returned-array-bounds|map-trap-order|map-source-bounds|softmax-bounds)
                 grep -F "array index out of bounds" "$work/trap.log" > /dev/null

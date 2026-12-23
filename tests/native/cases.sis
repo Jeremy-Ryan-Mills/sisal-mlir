@@ -22,6 +22,26 @@ function vector_least(a: array [real]; lo, hi: integer returns real)
     for i in lo, hi returns value of least a[i] end for
 end function
 
+function negated_greatest(a: array [real]; lo, hi: integer returns real)
+    let b := for i in lo, hi returns array of -a[i] end for
+    in for i in lo, hi returns value of greatest b[i] end for end let
+end function
+
+function negated_least(a: array [real]; lo, hi: integer returns real)
+    let b := for i in lo, hi returns array of -a[i] end for
+    in for i in lo, hi returns value of least b[i] end for end let
+end function
+
+function copied_greatest(a: array [integer]; lo, hi: integer returns integer)
+    let b := for i in lo, hi returns array of a[i] end for
+    in for i in lo, hi returns value of greatest b[i] end for end let
+end function
+
+function copied_least(a: array [integer]; lo, hi: integer returns integer)
+    let b := for i in lo, hi returns array of a[i] end for
+    in for i in lo, hi returns value of least b[i] end for end let
+end function
+
 function nested(n : integer returns integer)
     for i in 1, n
         row := for j in 1, i returns value of sum i * 10 + j end for

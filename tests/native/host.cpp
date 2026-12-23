@@ -197,10 +197,13 @@ int main(int argc, char **argv) {
       int32_t values[] = {max, 1};
       sisal_array_i32 view{values, values, 0, 2, 1};
       _mlir_ciface_sisal_sum_integers(&view, 1, 3);
-    } else if (test == "greatest-bounds") {
+    } else if (test == "greatest-bounds" || test == "fused-least-bounds") {
       std::vector<float> values{1.0F};
       auto array = arrayView(values);
-      _mlir_ciface_sisal_vector_greatest(&array, -1, -1, 0);
+      if (test == "greatest-bounds")
+        _mlir_ciface_sisal_vector_greatest(&array, -1, -1, 0);
+      else
+        _mlir_ciface_sisal_negated_least(&array, -1, -1, 0);
     } else if (test == "negate-overflow")
       _mlir_ciface_sisal_negate_integer(min);
     else if (test == "product-overflow")
@@ -344,6 +347,12 @@ int main(int argc, char **argv) {
   equal(_mlir_ciface_sisal_range_least(min, min + 1), min);
   equal(_mlir_ciface_sisal_range_greatest(max, min), min);
   equal(_mlir_ciface_sisal_range_least(max, min), max);
+  int32_t limits[] = {min, 0, max};
+  sisal_array_i32 integers{limits, limits, 0, 3, 1};
+  equal(_mlir_ciface_sisal_copied_greatest(&integers, -1, -1, 1), max);
+  equal(_mlir_ciface_sisal_copied_least(&integers, -1, -1, 1), min);
+  equal(_mlir_ciface_sisal_copied_greatest(&integers, -1, max, min), min);
+  equal(_mlir_ciface_sisal_copied_least(&integers, -1, max, min), max);
   equal(_mlir_ciface_sisal_nested(2), 54);
   equal(_mlir_ciface_sisal_arithmetic(3, 4), -4);
   equal(_mlir_ciface_sisal_constant(), -12.5F);
@@ -410,8 +419,15 @@ int main(int argc, char **argv) {
   equal(_mlir_ciface_sisal_vector_least(&extremes, -4, -3, 2), -infinity);
   equal(_mlir_ciface_sisal_vector_greatest(&extremes, -4, max, min), -infinity);
   equal(_mlir_ciface_sisal_vector_least(&extremes, -4, max, min), infinity);
+  equal(_mlir_ciface_sisal_negated_greatest(&extremes, -4, -2, -1), 8.0F);
+  equal(_mlir_ciface_sisal_negated_least(&extremes, -4, 0, 1), -7.0F);
+  equal(_mlir_ciface_sisal_negated_greatest(&extremes, -4, max, min),
+        -infinity);
+  equal(_mlir_ciface_sisal_negated_least(&extremes, -4, max, min), infinity);
   for (auto reduce :
-       {_mlir_ciface_sisal_vector_greatest, _mlir_ciface_sisal_vector_least}) {
+       {_mlir_ciface_sisal_vector_greatest, _mlir_ciface_sisal_vector_least,
+        _mlir_ciface_sisal_negated_greatest,
+        _mlir_ciface_sisal_negated_least}) {
     equal(std::isnan(reduce(&extremes, -4, -4, 0)), true);
     equal(std::isnan(reduce(&extremes, -4, 0, 3)), true);
   }
@@ -423,6 +439,12 @@ int main(int argc, char **argv) {
           false);
     equal(std::signbit(_mlir_ciface_sisal_vector_least(&signedZeros, 0, start,
                                                        start + 1)),
+          true);
+    equal(std::signbit(_mlir_ciface_sisal_negated_greatest(&signedZeros, 0,
+                                                           start, start + 1)),
+          false);
+    equal(std::signbit(_mlir_ciface_sisal_negated_least(&signedZeros, 0, start,
+                                                        start + 1)),
           true);
   }
   equal(_mlir_ciface_sisal_divide(1.0F, 3.0F), 1.0F / 3.0F);

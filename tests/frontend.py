@@ -349,6 +349,27 @@ class FrontendTests(unittest.TestCase):
                 self.assertIn(f"{name} requires {message}", result.stderr)
                 self.assertEqual(result.stdout, "")
 
+    def test_extrema_fusion(self):
+        for element, name, term, operation in [
+            ("real", "greatest", "a[i] * a[i]", "arith.maximumf"),
+            ("real", "least", "-a[i]", "arith.minimumf"),
+            ("integer", "greatest", "a[i]", "arith.maxsi"),
+            ("integer", "least", "a[i]", "arith.minsi"),
+        ]:
+            source = (f"function f(a: array [{element}]; lo, hi: integer returns {element})\n"
+                      f"  let b := for i in lo, hi returns array of {term} end for\n"
+                      f"  in for i in lo, hi returns value of {name} b[i] end for end let end function")
+            for mode, loops in [("-O0", 2), ("-O1", 1)]:
+                with self.subTest(element=element, name=name, mode=mode):
+                    result = invoke([mode, "--emit-mlir", "-"], source)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.count("scf.for "), loops)
+                    self.assertEqual(result.stdout.count("memref.alloc("), loops - 1)
+                    self.assertEqual(result.stdout.count("memref.dealloc "), loops - 1)
+                    self.assertIn(operation, result.stdout)
+                    self.assertIn('loc("-":2:', result.stdout)
+                    self.assertIn('loc("-":3:6)', result.stdout)
+
     def test_real_division(self):
         source = ("function f(a: array [real]; n: integer; y: real returns real)\n"
                   "let b := for i in 1,n returns array of a[i] / y end for\n"
@@ -628,6 +649,9 @@ class FrontendTests(unittest.TestCase):
             (program("let b := for i in 1, 3 returns array of a[i] end for "
                      "in for j in 1, 3 returns value of sum b[j] end for end let"), 0),
             (program(producer + "in for j in lo, hi returns value of sum b[j] end for end let", "integer"), 1),
+            (program(producer + "in for j in lo, hi returns value of least b[lo] end for end let"), 1),
+            (program(producer + "in for j in lo, hi returns value of greatest 1.0 / b[j] end for end let"), 1),
+            (program(producer + "in (for j in lo, hi returns value of least b[j] end for) + b[lo] end let"), 1),
             (program(producer + "in for j in lo, hi returns value of sum b[lo] end for end let"), 1),
             (program(producer + "in for j in lo, hi - 1 returns value of sum b[j] end for end let"), 1),
             (program(producer + "in (for j in lo, hi returns value of sum b[j] end for) + b[lo] end let"), 1),

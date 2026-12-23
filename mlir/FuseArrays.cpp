@@ -116,19 +116,28 @@ struct FuseArrayReductionPass
 
   StringRef getArgument() const final { return "fuse-sisal-array-reduction"; }
   StringRef getDescription() const final {
-    return "Fuse array producers into ordered real reductions";
+    return "Fuse array producers into ordered real sums and numeric extrema";
   }
   void runOnOperation() final {
     IRRewriter rewriter(&getContext());
-    SmallVector<sisal::OrderedSumOp> consumers;
-    getOperation().walk(
-        [&](sisal::OrderedSumOp consumer) { consumers.push_back(consumer); });
+    SmallVector<Operation *> consumers;
+    getOperation().walk([&](Operation *op) {
+      if (isa<sisal::OrderedSumOp, sisal::OrderedGreatestOp,
+              sisal::OrderedLeastOp>(op))
+        consumers.push_back(op);
+    });
     // Rewriting also erases the following deallocation, which a walk may have
     // already saved as its next operation.
-    for (auto consumer : consumers) {
-      // An integer reduction can trap before a later producer iteration.
-      if (consumer.getSum().getType().isF32())
-        fuse(rewriter, consumer);
+    for (Operation *op : consumers) {
+      if (auto sum = dyn_cast<sisal::OrderedSumOp>(op)) {
+        // Checked addition can trap before a later producer iteration.
+        if (sum.getSum().getType().isF32())
+          fuse(rewriter, sum);
+      } else if (auto greatest = dyn_cast<sisal::OrderedGreatestOp>(op)) {
+        fuse(rewriter, greatest);
+      } else {
+        fuse(rewriter, cast<sisal::OrderedLeastOp>(op));
+      }
     }
   }
 };

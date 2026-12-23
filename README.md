@@ -39,6 +39,26 @@ At `-O1`, a direct read of an array produced over the same range and origin need
 
 The [vector softmax example](examples/softmax.sis) subtracts the maximum before exponentiating so large finite inputs cannot overflow the exponential. At `-O1` the shift and exponential share a loop. The sum and final division reuse the same weights. An empty range returns an empty vector. With a finite maximum, negative infinities receive zero weight. A NaN, a positive infinity or an all-negative-infinity range yields NaN probabilities.
 
+## Portable parallel maps
+
+Use `--parallel` to expose independent array iterations as MLIR `scf.parallel`. It works at either optimization level. At `-O1`, fusion runs first, so scale, bias and ReLU share one parallel loop.
+
+```sh
+build/compiler/sisalc -O1 --parallel --emit-mlir examples/scale_bias_relu.sis
+build/compiler/sisalc --emit-sisal examples/relu.sis | build/compiler/mlir/sisal-opt --lower-sisal-to-scf=parallel
+```
+
+Each iteration writes one distinct position in a fresh result. The compiler proves direct reads safe or checks their ranges before the loop. Maps with guarded or indirect reads, checked arithmetic or other unproven effects keep `scf.for`. Reductions always run in source order.
+
+The native CPU backend lowers these parallel loops to serial control flow for `--emit-llvm` and `--emit-obj`. The flag exposes parallelism for downstream MLIR passes. It does not launch threads or require an accelerator runtime.
+
+To inspect a GPU kernel in MLIR, use the mapping and outlining passes in the pinned toolchain. This command stops at `gpu.launch_func` and `gpu.func`. Device memory transfers, target code generation and execution are still outside the compiler.
+
+```sh
+build/compiler/sisalc -O1 --parallel --emit-mlir examples/scale_bias_relu.sis | \
+  mlir-opt --gpu-map-parallel-loops --convert-parallel-loops-to-gpu --gpu-kernel-outlining
+```
+
 ## Array results from C and C++
 
 The generated header passes a writable result pointer first for functions such as [vector ReLU](examples/relu.sis). Inputs remain borrowed for the duration of the call. Each result owns contiguous storage and carries its logical lower bound separately. Returning an input copies its storage and preserves its origin. Pass `&result.array` and `result.origin` to reuse the vector in another call.

@@ -21,6 +21,11 @@ build/compiler/mlir/sisal-opt --fuse-sisal-array-maps tests/mlir/fusion.mlir -o 
 FileCheck tests/mlir/fusion.mlir --check-prefix=MAP --input-file="$work/maps.mlir"
 build/compiler/mlir/sisal-opt --lower-sisal-to-scf=hoist-bounds tests/mlir/fusion.mlir -o "$work/bounds.mlir"
 FileCheck tests/mlir/fusion.mlir --check-prefix=BOUNDS --input-file="$work/bounds.mlir"
+build/compiler/mlir/sisal-opt --lower-sisal-to-scf=parallel tests/mlir/parallel.mlir -o "$work/parallel.mlir"
+FileCheck tests/mlir/parallel.mlir --input-file="$work/parallel.mlir"
+mlir-opt --gpu-map-parallel-loops --convert-parallel-loops-to-gpu --gpu-kernel-outlining \
+    "$work/parallel.mlir" -o "$work/gpu.mlir"
+FileCheck tests/mlir/parallel.mlir --check-prefix=GPU --input-file="$work/gpu.mlir"
 
 # A percent sign in the source path must be printed literally in diagnostics.
 cat examples/dot_product.sis examples/squared_distance.sis examples/squared_distance_helpers.sis \
@@ -30,10 +35,10 @@ build/compiler/sisalc --emit-header "$work/cases%s.sis" > "$work/cases.h"
 build/compiler/sisalc --emit-header tests/native/calls.sis > "$work/calls.h"
 build/compiler/sisalc --emit-header "$work/conditionals.sis" > "$work/conditionals.h"
 build/compiler/sisalc --emit-header examples/squared_distance.sis > "$work/squared-distance.h"
-for mode in -O0 -O1; do
-    build/compiler/sisalc "$mode" --emit-obj "$work/cases%s.sis" > "$work/cases.o"
-    build/compiler/sisalc "$mode" --emit-obj tests/native/calls.sis > "$work/calls.o"
-    build/compiler/sisalc "$mode" --emit-obj "$work/conditionals.sis" > "$work/conditionals.o"
+test_native() {
+    build/compiler/sisalc "$@" --emit-obj "$work/cases%s.sis" > "$work/cases.o"
+    build/compiler/sisalc "$@" --emit-obj tests/native/calls.sis > "$work/calls.o"
+    build/compiler/sisalc "$@" --emit-obj "$work/conditionals.sis" > "$work/conditionals.o"
     "${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror -I "$work" tests/native/host.cpp "$work/cases.o" "$work/calls.o" "$work/conditionals.o" -lm -o "$work/host"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Wpedantic -Werror -I "$work" tests/native/c_api.c "$work/cases.o" "$work/calls.o" "$work/conditionals.o" -lm -o "$work/c-host"
     "$work/c-host"
@@ -115,5 +120,10 @@ for mode in -O0 -O1; do
             esac
         done
     )
-done
-echo "Native CPU acceptance tests passed at -O0 and -O1."
+    echo "Native CPU acceptance tests passed at $*."
+}
+
+test_native -O0
+test_native -O1
+test_native -O0 --parallel
+test_native -O1 --parallel

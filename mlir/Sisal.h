@@ -15,8 +15,12 @@ namespace sisal {
 mlir::Value allocateArray(mlir::OpBuilder &builder, mlir::Location loc,
                           mlir::MemRefType type, mlir::Value length);
 
-// Optionally prove or hoist direct range checks before emitting ordered loops.
-std::unique_ptr<mlir::Pass> createLowerToSCFPass(bool hoistBounds = false);
+enum class MapLowering { Sequential, Parallel };
+
+// Parallel maps require proven or prechecked reads. Reductions remain ordered.
+std::unique_ptr<mlir::Pass>
+createLowerToSCFPass(bool hoistBounds = false,
+                     MapLowering maps = MapLowering::Sequential);
 void registerLowerToSCFPass();
 // Fuse eligible producer chains before considering their final reduction.
 std::unique_ptr<mlir::Pass> createFuseArrayMapsPass();

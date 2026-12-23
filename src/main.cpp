@@ -24,7 +24,7 @@
 
 namespace {
 constexpr std::string_view usage =
-    "usage: sisalc [-O0|-O1] "
+    "usage: sisalc [-O0|-O1] [--parallel] "
     "<--check|--emit-header|--emit-sisal|--emit-mlir|--emit-llvm|--emit-obj> "
     "<source.sis|->";
 
@@ -38,12 +38,19 @@ int run(int argc, char **argv) {
     return 0;
   }
   int first = 1;
-  bool optimize = false;
-  if (argc > 1 && (std::string_view(argv[1]) == "-O0" ||
-                   std::string_view(argv[1]) == "-O1")) {
-    optimize = std::string_view(argv[1]) == "-O1";
+  std::string_view level;
+  auto maps = sisal::MapLowering::Sequential;
+  while (first < argc) {
+    std::string_view option(argv[first]);
+    if ((option == "-O0" || option == "-O1") && level.empty())
+      level = option;
+    else if (option == "--parallel" && maps == sisal::MapLowering::Sequential)
+      maps = sisal::MapLowering::Parallel;
+    else
+      break;
     ++first;
   }
+  bool optimize = level == "-O1";
   if (argc - first != 2) {
     std::cerr << usage << '\n';
     return 1;
@@ -92,7 +99,7 @@ int run(int argc, char **argv) {
         passes.addPass(sisal::createFuseArrayReductionPass());
       }
       if (mode != "--emit-sisal")
-        passes.addPass(sisal::createLowerToSCFPass(optimize));
+        passes.addPass(sisal::createLowerToSCFPass(optimize, maps));
       if (mlir::failed(passes.run(*module)))
         return 1;
     }

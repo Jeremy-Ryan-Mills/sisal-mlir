@@ -163,8 +163,19 @@ void checkInputRanges(IRRewriter &rewriter, Bounds bounds,
   });
 }
 
+bool independentScalar(Operation &op) {
+  // Scalar branches are safe, but a guarded read must stay inside its arm.
+  if (isa<scf::IfOp>(op))
+    return llvm::all_of(op.getRegions(), [](Region &region) {
+      return region.empty() || llvm::all_of(region.front().without_terminator(),
+                                            independentScalar);
+    });
+  return sisal::nonTrappingScalar(op);
+}
+
+// Return true only if the body contains pure scalar work and proven reads.
 template <typename Range>
-void prepareLoads(IRRewriter &rewriter, Range op, Bounds bounds) {
+bool prepareLoads(IRRewriter &rewriter, Range op, Bounds bounds) {
   Block &body = op.getBody().front();
   SmallVector<sisal::LoadOp> proven, inputs;
   // A checked integer sum can overflow before a later out-of-bounds read.
@@ -173,7 +184,7 @@ void prepareLoads(IRRewriter &rewriter, Range op, Bounds bounds) {
   for (Operation &inst : body.without_terminator()) {
     auto load = dyn_cast<sisal::LoadOp>(inst);
     if (!load) {
-      canHoist &= sisal::nonTrappingScalar(inst);
+      canHoist &= independentScalar(inst);
       continue;
     }
     if (load.getIndex() != body.getArgument(0) ||
@@ -196,6 +207,7 @@ void prepareLoads(IRRewriter &rewriter, Range op, Bounds bounds) {
   }
   for (auto load : proven)
     lowerLoad(rewriter, load, Access::Proven);
+  return canHoist;
 }
 
 template <typename Reduction>
@@ -226,7 +238,27 @@ void lowerReduction(IRRewriter &rewriter, Reduction op, bool hoistBounds) {
   rewriter.replaceOp(op, loop.getResults());
 }
 
-void lowerArrayOf(IRRewriter &rewriter, sisal::ArrayOfOp op, bool hoistBounds) {
+void lowerParallelMap(IRRewriter &rewriter, sisal::ArrayOfOp op, Value lower,
+                      Value size, Value array) {
+  Location loc = op.getLoc();
+  Value zero = rewriter.create<arith::ConstantIndexOp>(loc, 0);
+  Value one = rewriter.create<arith::ConstantIndexOp>(loc, 1);
+  // Each iteration owns one position in a fresh result. Reconstruct the
+  // logical index in i64 so negative origins and the full i32 range work.
+  rewriter.create<scf::ParallelOp>(
+      loc, ValueRange{zero}, ValueRange{size}, ValueRange{one},
+      [&](OpBuilder &b, Location loc, ValueRange positions) {
+        Value pos = positions.front();
+        Value offset = b.create<arith::IndexCastOp>(loc, b.getI64Type(), pos);
+        Value iv = b.create<arith::AddIOp>(loc, lower, offset);
+        Value term = inlineTerm(rewriter, b, loc, op.getBody().front(), iv);
+        b.create<memref::StoreOp>(loc, term, array, ValueRange{pos});
+        b.create<scf::ReduceOp>(loc);
+      });
+}
+
+void lowerArrayOf(IRRewriter &rewriter, sisal::ArrayOfOp op, bool hoistBounds,
+                  bool parallel) {
   Location loc = op.getLoc();
   Bounds bounds = widenBounds(rewriter, loc, op.getLower(), op.getUpper());
   Value nonempty = rewriter.create<arith::CmpIOp>(
@@ -242,18 +274,23 @@ void lowerArrayOf(IRRewriter &rewriter, sisal::ArrayOfOp op, bool hoistBounds) {
 
   Value array =
       sisal::allocateArray(rewriter, loc, op.getArray().getType(), size);
-  if (hoistBounds)
-    prepareLoads(rewriter, op, bounds);
-
-  rewriter.create<scf::ForOp>(
-      loc, bounds.lower, bounds.end, bounds.step, ValueRange{},
-      [&](OpBuilder &b, Location loc, Value iv, ValueRange) {
-        Value term = inlineTerm(rewriter, b, loc, op.getBody().front(), iv);
-        Value offset = b.create<arith::SubIOp>(loc, iv, bounds.lower);
-        Value pos = b.create<arith::IndexCastOp>(loc, b.getIndexType(), offset);
-        b.create<memref::StoreOp>(loc, term, array, ValueRange{pos});
-        b.create<scf::YieldOp>(loc);
-      });
+  bool independent = false;
+  if (hoistBounds || parallel)
+    independent = prepareLoads(rewriter, op, bounds);
+  if (parallel && independent) {
+    lowerParallelMap(rewriter, op, bounds.lower, size, array);
+  } else {
+    rewriter.create<scf::ForOp>(
+        loc, bounds.lower, bounds.end, bounds.step, ValueRange{},
+        [&](OpBuilder &b, Location loc, Value iv, ValueRange) {
+          Value term = inlineTerm(rewriter, b, loc, op.getBody().front(), iv);
+          Value offset = b.create<arith::SubIOp>(loc, iv, bounds.lower);
+          Value pos =
+              b.create<arith::IndexCastOp>(loc, b.getIndexType(), offset);
+          b.create<memref::StoreOp>(loc, term, array, ValueRange{pos});
+          b.create<scf::YieldOp>(loc);
+        });
+  }
   rewriter.replaceOp(op, {array, origin});
 }
 
@@ -265,10 +302,13 @@ struct LowerToSCFPass : PassWrapper<LowerToSCFPass, OperationPass<ModuleOp>> {
   Option<bool> hoistBounds{
       *this, "hoist-bounds",
       llvm::cl::desc("Prove or hoist direct range checks")};
+  Option<bool> parallel{
+      *this, "parallel",
+      llvm::cl::desc("Emit scf.parallel for independent array maps")};
 
   StringRef getArgument() const final { return "lower-sisal-to-scf"; }
   StringRef getDescription() const final {
-    return "Lower SISAL ranges to ordered CPU loops";
+    return "Lower SISAL ranges to structured loops";
   }
 
   void getDependentDialects(DialectRegistry &registry) const final {
@@ -289,7 +329,7 @@ struct LowerToSCFPass : PassWrapper<LowerToSCFPass, OperationPass<ModuleOp>> {
     for (Operation *op : llvm::reverse(ranges)) {
       rewriter.setInsertionPoint(op);
       if (auto array = dyn_cast<sisal::ArrayOfOp>(op))
-        lowerArrayOf(rewriter, array, hoistBounds);
+        lowerArrayOf(rewriter, array, hoistBounds, parallel);
       else if (auto sum = dyn_cast<sisal::OrderedSumOp>(op))
         lowerReduction(rewriter, sum, hoistBounds);
       else if (auto greatest = dyn_cast<sisal::OrderedGreatestOp>(op))
@@ -304,9 +344,11 @@ struct LowerToSCFPass : PassWrapper<LowerToSCFPass, OperationPass<ModuleOp>> {
 };
 } // namespace
 
-std::unique_ptr<mlir::Pass> sisal::createLowerToSCFPass(bool hoistBounds) {
+std::unique_ptr<mlir::Pass> sisal::createLowerToSCFPass(bool hoistBounds,
+                                                        MapLowering maps) {
   auto pass = std::make_unique<LowerToSCFPass>();
   pass->hoistBounds = hoistBounds;
+  pass->parallel = maps == MapLowering::Parallel;
   return pass;
 }
 

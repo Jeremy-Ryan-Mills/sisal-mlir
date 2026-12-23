@@ -469,11 +469,15 @@ class FrontendTests(unittest.TestCase):
         self.assertEqual(result.stdout.count("_mlir_ciface_sisal_f("), 1)
 
     def test_cli(self):
-        self.assertEqual(invoke(["--help"]).returncode, 0)
+        help_text = invoke(["--help"])
+        self.assertEqual(help_text.returncode, 0)
+        self.assertIn("--parallel", help_text.stdout)
         version = invoke(["--version"])
         self.assertEqual(version.returncode, 0)
         self.assertIn("LLVM 18.1.3", version.stdout)
-        for args in [[], ["--check"], ["--unknown", "-"], ["--check", "-", "extra"], ["-O2", "--check", "-"], ["-O1"]]:
+        for args in [[], ["--check"], ["--unknown", "-"], ["--check", "-", "extra"],
+                     ["-O2", "--check", "-"], ["-O1"], ["--parallel", "--parallel", "--check", "-"],
+                     ["-O0", "--parallel", "-O1", "--check", "-"]]:
             self.assertNotEqual(invoke(args).returncode, 0)
         missing = invoke(["--check", "examples/missing.sis"])
         self.assertNotEqual(missing.returncode, 0)
@@ -600,6 +604,57 @@ class FrontendTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.count('"sisal.array_of"'), arrays)
 
+    def test_parallel_maps(self):
+        for name in ["relu", "scale_bias_relu"]:
+            path = f"examples/{name}.sis"
+            for mode in ["-O0", "-O1"]:
+                with self.subTest(name=name, mode=mode):
+                    serial = invoke([mode, "--emit-mlir", path])
+                    self.assertEqual(serial.returncode, 0, serial.stderr)
+                    self.assertNotIn("scf.parallel", serial.stdout)
+                    result = invoke([mode, "--parallel", "--emit-mlir", path])
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    maps = 2 if mode == "-O0" and name == "scale_bias_relu" else 1
+                    self.assertEqual(result.stdout.count("scf.parallel "), maps)
+                    self.assertEqual(result.stdout.count("memref.store "), maps)
+                    self.assertNotIn("scf.for ", result.stdout)
+                    before, body = result.stdout.split("scf.parallel ", 1)
+                    self.assertIn("array index out of bounds", before)
+                    self.assertNotIn("array index out of bounds", body)
+                    self.assertIn("memref.load ", body)
+                    self.assertIn(f'loc("{path}":', body)
+            llvm = invoke(["--parallel", "-O1", "--emit-llvm", path])
+            self.assertEqual(llvm.returncode, 0, llvm.stderr)
+            self.assertIn("@_mlir_ciface_sisal_", llvm.stdout)
+
+    def test_parallel_preserves_order(self):
+        for term in ["a[i + 1]", "a[lo]", "a[i] / a[i]",
+                     "if a[i] > 0.0 then a[lo] else 0.0 end if"]:
+            with self.subTest(term=term):
+                source = ("function f(a:array [real]; lo, hi:integer returns array [real]) "
+                          f"for i in lo, hi returns array of {term} end for end function")
+                result = invoke(["-O1", "--parallel", "--emit-mlir", "-"], source)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("scf.parallel", result.stdout)
+                _, body = result.stdout.split("scf.for ")
+                self.assertIn("array index out of bounds", body)
+
+        source = ("function f(lo, hi:integer returns array [integer]) "
+                  "for i in lo, hi returns array of i + 1 end for end function")
+        result = invoke(["-O1", "--parallel", "--emit-mlir", "-"], source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("scf.parallel", result.stdout)
+        self.assertIn("integer overflow", result.stdout.split("scf.for ")[1])
+
+        for name in ["sum", "greatest", "least"]:
+            source = ("function f(a:array [real]; lo, hi:integer returns real) "
+                      f"for i in lo, hi returns value of {name} a[i] end for end function")
+            result = invoke(["--parallel", "--emit-mlir", "-"], source)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("scf.parallel", result.stdout)
+            self.assertIn("scf.for ", result.stdout)
+            self.assertIn("iter_args", result.stdout)
+
     def test_softmax(self):
         for mode, loops, temporaries in [("-O0", 5, 2), ("-O1", 4, 1)]:
             result = invoke([mode, "--emit-mlir", "examples/softmax.sis"])
@@ -614,6 +669,17 @@ class FrontendTests(unittest.TestCase):
             self.assertIn("arith.divf", result.stdout)
             self.assertIn("real division by zero", result.stdout)
             self.assertIn('loc("examples/softmax.sis":5:', result.stdout)
+
+        result = invoke(["-O1", "--parallel", "--emit-mlir", "examples/softmax.sis"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        before, maps = result.stdout.split("scf.parallel ")
+        weights, after = maps.split("scf.reduce ", 1)
+        self.assertIn("arith.maximumf", before)
+        self.assertIn("math.exp ", weights)
+        self.assertNotIn("cf.assert", weights)
+        self.assertIn("arith.addf", after)
+        self.assertIn("real division by zero", after)
+        self.assertEqual(result.stdout.count("scf.for "), 3)
 
     def test_helper_inlining(self):
         for optimization, loops, arrays, calls in [("-O0", 2, 1, 2), ("-O1", 1, 0, 0)]:

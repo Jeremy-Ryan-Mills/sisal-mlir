@@ -74,6 +74,15 @@ static void checkArrayResults() {
 
   sisal_result_i32 indices;
   constexpr int32_t last = std::numeric_limits<int32_t>::max();
+  constexpr int32_t first = std::numeric_limits<int32_t>::min();
+  for (int32_t start : {first, -1, last - 2}) {
+    _mlir_ciface_sisal_make_indices(&indices, start, start + 2);
+    equal(indices.origin, start);
+    equal(indices.array.length, int64_t{3});
+    for (int32_t offset = 0; offset < 3; ++offset)
+      equal(indices.array.aligned[offset], start + offset);
+    sisal_release_i32(&indices);
+  }
   _mlir_ciface_sisal_make_indices(&indices, last, last);
   equal(indices.origin, last);
   equal(indices.array.length, int64_t{1});

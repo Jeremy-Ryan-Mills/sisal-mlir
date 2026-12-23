@@ -81,6 +81,18 @@ tests/gpu/spirv.sh
 
 Shader validation uses `spirv-val` and `spirv-dis` from `spirv-tools`. Compilation and validation work without a GPU.
 
+### Optional Vulkan execution
+
+The [Vulkan map runner](runtime/vulkan/Map.h) is a separate C++17 build. On Ubuntu 24.04 install `libvulkan-dev`, `spirv-tools` and a Vulkan 1.1 driver. After building the compiler, run the following to compile and execute ReLU, scale/bias/ReLU and [SAXPY](examples/saxpy.sis) on Vulkan device 0.
+
+```sh
+tests/gpu/vulkan.sh
+```
+
+The test prints the device name. CI uses Mesa's software Vulkan driver from `mesa-vulkan-drivers`. To select it locally, set `VK_DRIVER_FILES` to the path of its `lvp_icd*.json` file.
+
+Construct `sisal::vulkan::Map` with a trusted compiler-generated shader, its matching entry point and argument counts, the slice length and an optional device index. `run` checks input lengths and argument counts, uploads inputs and parameters, dispatches the shader and copies the result back before returning. A map reuses its pipeline and device buffers across calls. The caller selects the logical slices and retains their lower bound.
+
 ## Array results from C and C++
 
 The generated header passes a writable result pointer first for functions such as [vector ReLU](examples/relu.sis). Inputs remain borrowed for the duration of the call. Each result owns contiguous storage and carries its logical lower bound separately. Returning an input copies its storage and preserves its origin. Pass `&result.array` and `result.origin` to reuse the vector in another call.

@@ -29,13 +29,53 @@ class Vector(ctypes.Structure):
     ]
 
 
+class VectorResult(ctypes.Structure):
+    _fields_ = [("array", Vector), ("origin", ctypes.c_int32)]
+
+
 def run(command, **kwargs):
     return subprocess.run(command, check=True, capture_output=True, text=True, **kwargs)
 
 
-def vector_arguments(array_count):
-    """Each borrowed descriptor has an origin, followed by the shared range."""
-    return [ctypes.POINTER(Vector), ctypes.c_int32] * array_count + [ctypes.c_int32, ctypes.c_int32]
+def vector_arguments(array_count, scalar_count=0):
+    """Pass each vector with its origin, then the real parameters and range."""
+    return ([ctypes.POINTER(Vector), ctypes.c_int32] * array_count
+            + [ctypes.c_float] * scalar_count + [ctypes.c_int32, ctypes.c_int32])
+
+
+def prepare_vectors(functions, arrays, arguments, scalars=()):
+    """Validate both native vector results and release every owned allocation."""
+    length = len(arrays[0])
+    result = VectorResult()
+    # Native map signatures place real parameters before the two bounds.
+    native_args = (ctypes.byref(result), *arguments[:-2], *scalars, *arguments[-2:])
+    # Match sisal_release_f32 in the generated C header.
+    release = ctypes.CDLL(None).free
+    release.argtypes = [ctypes.c_void_p]
+    release.restype = None
+
+    def execute(function, *, capture=False):
+        function(*native_args)
+        try:
+            if capture:
+                output = result.array
+                if (result.origin, output.length, output.offset, output.stride) != (1, length, 0, 1):
+                    raise RuntimeError(f"invalid vector result bounds or layout at length {length}")
+                if not output.allocated or not output.aligned:
+                    raise RuntimeError(f"missing vector result storage at length {length}")
+                return ctypes.string_at(output.aligned, ctypes.sizeof(arrays[0]))
+        finally:
+            release(result.array.allocated)
+
+    calls = {}
+    for mode, function in functions.items():
+        function.argtypes = [ctypes.POINTER(VectorResult), *vector_arguments(len(arrays), len(scalars))]
+        function.restype = None
+        calls[mode] = partial(execute, function)
+    baseline = calls["O0"](capture=True)
+    if calls["O1"](capture=True) != baseline:
+        raise RuntimeError(f"vector results differ between O0 and O1 at length {length}")
+    return calls, baseline
 
 
 def compile_kernel(compiler, mode, directory, source, symbol):
@@ -78,6 +118,8 @@ def measure(functions, length, samples, inputs, prepare):
     setup_seconds = time.perf_counter() - started
     array_arguments = []
     for values in arrays:
+        if len(values) != length:
+            raise RuntimeError(f"input length {len(values)} does not match requested length {length}")
         vector = Vector(values, values, 0, length, 1)
         array_arguments.extend((ctypes.byref(vector), 1))
     arguments = (*array_arguments, 1, length)
@@ -137,11 +179,10 @@ def parse_arguments(description, variants):
     return args
 
 
-def run_benchmark(description, variants, inputs, prepare, *, timing_scope, correctness):
+def run_benchmark(args, kernel, inputs, prepare, *, timing_scope, correctness):
     """Prepare validates each size and returns zero-argument calls and any error metrics."""
-    args = parse_arguments(description, variants)
     compiler = args.compiler
-    filename, symbol = variants[args.kernel]
+    filename, symbol = kernel
     source = ROOT / "examples" / filename
     try:
         with tempfile.TemporaryDirectory(prefix="sisal-bench-") as directory:
@@ -193,8 +234,9 @@ def run_reduction_benchmark(description, variants, inputs, reference):
             calls[mode] = call
         return calls, {}
 
+    args = parse_arguments(description, variants)
     run_benchmark(
-        description, variants, inputs, prepare,
+        args, variants[args.kernel], inputs, prepare,
         timing_scope="Warmed host execution including ctypes call overhead, excluding setup and compilation",
         correctness="Bitwise agreement with an ordered f32 reference for each input size",
     )

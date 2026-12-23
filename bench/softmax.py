@@ -3,15 +3,10 @@
 import ctypes
 import math
 from array import array
-from functools import partial
 
-from runner import Vector, ordered_sum, run_benchmark, vector_arguments
+from runner import ordered_sum, parse_arguments, prepare_vectors, run_benchmark
 
 RELATIVE_TOLERANCE = 2e-6
-
-
-class VectorResult(ctypes.Structure):
-    _fields_ = [("array", Vector), ("origin", ctypes.c_int32)]
 
 
 def inputs(length):
@@ -43,41 +38,15 @@ def check_probabilities(logits, probabilities):
 
 def prepare(functions, arrays, arguments):
     (logits,) = arrays
-    length = len(logits)
-    result = VectorResult()
-    native_args = (ctypes.byref(result), *arguments)
-    # Match sisal_release_f32 in the generated C header.
-    release = ctypes.CDLL(None).free
-    release.argtypes = [ctypes.c_void_p]
-    release.restype = None
-
-    def execute(function, *, capture=False):
-        function(*native_args)
-        try:
-            if capture:
-                output = result.array
-                if (result.origin, output.length, output.offset, output.stride) != (1, length, 0, 1):
-                    raise RuntimeError(f"invalid softmax result bounds or layout at length {length}")
-                if not output.allocated or not output.aligned:
-                    raise RuntimeError(f"missing softmax result storage at length {length}")
-                return ctypes.string_at(output.aligned, ctypes.sizeof(logits))
-        finally:
-            release(result.array.allocated)
-
-    calls = {}
-    for mode, function in functions.items():
-        function.argtypes = [ctypes.POINTER(VectorResult), *vector_arguments(1)]
-        function.restype = None
-        calls[mode] = partial(execute, function)
-    baseline = calls["O0"](capture=True)
-    if calls["O1"](capture=True) != baseline:
-        raise RuntimeError(f"softmax results differ between O0 and O1 at length {length}")
+    calls, baseline = prepare_vectors(functions, arrays, arguments)
     return calls, check_probabilities(logits, memoryview(baseline).cast("f"))
 
 
 if __name__ == "__main__":
+    variants = {"softmax": ("softmax.sis", "softmax")}
+    args = parse_arguments(__doc__, variants)
     run_benchmark(
-        __doc__, {"softmax": ("softmax.sis", "softmax")}, inputs, prepare,
+        args, variants[args.kernel], inputs, prepare,
         timing_scope="Warmed host execution including ctypes calls, output allocation and release, "
                      "excluding setup, validation and compilation",
         correctness=f"Bitwise agreement between modes and relative tolerance {RELATIVE_TOLERANCE} "

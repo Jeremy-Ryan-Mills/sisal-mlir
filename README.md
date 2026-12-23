@@ -131,11 +131,16 @@ python3 bench/squared_distance.py > build/squared-distance.json
 python3 bench/squared_distance.py --kernel helpers > build/helpers.json
 python3 bench/relu_sum.py > build/relu-sum.json
 python3 bench/softmax.py > build/softmax.json
+python3 bench/maps.py --kernel relu_vector > build/relu-vector.json
+python3 bench/maps.py --kernel scale_bias_relu > build/scale-bias-relu.json
+python3 bench/maps.py --kernel saxpy > build/saxpy.json
 ```
 
 The standard-library runner records compilation, input setup and warmed execution separately. Each mode gets three warmup calls. The runner alternates mode order across 11 samples and reports medians for lengths 1,024, 65,536 and 1,048,576 by default. Use `--sizes` and `--samples` to change these settings. Execution includes Python-to-native call overhead and, for softmax, allocating and releasing each output. The MLIR counts distinguish all allocations from temporaries released inside the kernel.
 
 The [helper variant](examples/squared_distance_helpers.sis) measures the same squared distance written with function calls. The ReLU workload uses a deterministic mix of negative, zero and positive values. Both workloads require bitwise agreement with an ordered f32 reference before timing.
+
+The vector map benchmarks validate every element against a separately rounded f32 reference and require bitwise agreement between modes. Each measurement includes the input and output SHA-256 hashes and the scalar parameters. Timings include allocation and release of the returned vector. The `baseline_over_fused` field compares `-O0` with `-O1` even for single maps with no fusion opportunity.
 
 Softmax uses deterministic logits near 1,000. It requires bitwise agreement between modes and checks every probability against an ordered f32 reference with a relative tolerance of `2e-6` for math library rounding. The report also gives the maximum absolute error against an f64 reference and the absolute deviation of the probability sum from one. Ordered f32 summation can accumulate rounding error on long vectors.
 

@@ -61,7 +61,9 @@ build/compiler/sisalc -O1 --parallel --emit-mlir examples/scale_bias_relu.sis | 
 
 ### Standalone GPU kernels
 
-`--emit-gpu` produces a device-only MLIR `gpu.module` with one kernel. The file must define one function taking one or more real arrays, optional real scalars and two final integer parameters for the inclusive range. Its result must be a single real array map after optimization. Use `-O1` to fuse eligible maps first. Reads must use the loop index. Reductions, checked arithmetic and guarded reads are diagnosed at the source.
+`--emit-gpu` produces a device-only MLIR `gpu.module` with one kernel. The file must define one function taking one or more real arrays, optional real scalars and two final integer parameters for the inclusive range. Its result must be a single real array map after optimization. Use `-O1` to fuse eligible maps first.
+
+Reads must use the loop index. A scalar `if` must simplify to a selection between available values, as in [vector ReLU](examples/relu.sis). Arithmetic inside a branch can leave control flow that the GPU subset rejects. Reductions, checked arithmetic and guarded reads are diagnosed at the source.
 
 ```sh
 build/compiler/sisalc -O1 --emit-gpu examples/scale_bias_relu.sis | mlir-opt --verify-each

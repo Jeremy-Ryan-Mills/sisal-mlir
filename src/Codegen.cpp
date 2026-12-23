@@ -8,7 +8,6 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "llvm/Support/ErrorHandling.h"
 #include <algorithm>
-#include <limits>
 #include <unordered_map>
 #include <utility>
 
@@ -115,14 +114,6 @@ private:
   Value copyArgument(Location loc, Value source) {
     auto type = cast<MemRefType>(source.getType());
     Value length = builder.create<memref::DimOp>(loc, source, 0);
-    // Descriptor lengths come from the caller. Reject negative sizes and
-    // lengths whose byte count cannot be represented by a native index.
-    int64_t bytesPerElement = type.getElementTypeBitWidth() / 8;
-    Value limit = builder.create<arith::ConstantIndexOp>(
-        loc, std::numeric_limits<int64_t>::max() / bytesPerElement);
-    Value valid = builder.create<arith::CmpIOp>(loc, arith::CmpIPredicate::ule,
-                                                length, limit);
-    builder.create<cf::AssertOp>(loc, valid, "invalid array length");
     Value copy = allocateArray(builder, loc, type, length);
     builder.create<memref::CopyOp>(loc, source, copy);
     return copy;

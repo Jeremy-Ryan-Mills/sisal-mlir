@@ -52,6 +52,8 @@ sisal_release_f32(&result);
 
 Release every result exactly once, including empty results. Use `sisal_release_i32` for an integer vector. Copying the C structure shares the same allocation.
 
+The native C wrappers reject null descriptor or result pointers. A borrowed vector must have offset zero, stride one and a nonnegative length whose byte count fits in a signed 64-bit index. For nonempty vectors, supply both storage pointers and align the first element to four bytes. The two pointers may differ. An empty vector may use null storage. The caller remains responsible for providing live storage of the declared size.
+
 ## Development
 
 Python 3 runs the CLI tests through CTest. The compiler and standalone `build/compiler/mlir/sisal-opt` share the dialect and lowering library. `--emit-llvm` prints verified LLVM IR. `--emit-obj` writes a position-independent object for the native 64-bit CPU to standard output. Both run in process. `--emit-header` generates C/C++ declarations for the object; numeric arrays use contiguous borrowed descriptors and a separate logical lower bound.

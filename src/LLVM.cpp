@@ -2,10 +2,13 @@
 #include "mlir/Conversion/ArithToLLVM/ArithToLLVM.h"
 #include "mlir/Conversion/ControlFlowToLLVM/ControlFlowToLLVM.h"
 #include "mlir/Conversion/FuncToLLVM/ConvertFuncToLLVMPass.h"
+#include "mlir/Conversion/LLVMCommon/MemRefBuilder.h"
 #include "mlir/Conversion/MathToLLVM/MathToLLVM.h"
 #include "mlir/Conversion/MemRefToLLVM/MemRefToLLVM.h"
 #include "mlir/Conversion/ReconcileUnrealizedCasts/ReconcileUnrealizedCasts.h"
 #include "mlir/Conversion/SCFToControlFlow/SCFToControlFlow.h"
+#include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
+#include "mlir/Dialect/LLVMIR/LLVMDialect.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Target/LLVMIR/Dialect/Builtin/BuiltinToLLVMIRTranslation.h"
@@ -21,8 +24,76 @@
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/TargetParser/Host.h"
+#include <limits>
 
 namespace {
+using namespace mlir;
+
+Value nonNull(OpBuilder &builder, Location loc, Value ptr) {
+  Value null = builder.create<LLVM::ZeroOp>(loc, ptr.getType());
+  return builder.create<LLVM::ICmpOp>(loc, LLVM::ICmpPredicate::ne, ptr, null);
+}
+
+void checkDescriptor(OpBuilder &builder, LLVM::LoadOp load) {
+  Location loc = load.getLoc();
+  MemRefDescriptor array(load.getResult());
+  Value length = array.size(builder, loc, 0);
+  auto constant = [&](int64_t value) {
+    return builder.create<LLVM::ConstantOp>(loc, length.getType(), value);
+  };
+  auto equal = [&](Value lhs, Value rhs) {
+    return builder.create<LLVM::ICmpOp>(loc, LLVM::ICmpPredicate::eq, lhs, rhs);
+  };
+  // Both supported element types are 32 bits. The unsigned comparison also
+  // rejects negative lengths before a load or a byte-count calculation.
+  constexpr int64_t elementBytes = 4;
+  Value limit = constant(std::numeric_limits<int64_t>::max() / elementBytes);
+  Value valid = builder.create<LLVM::ICmpOp>(loc, LLVM::ICmpPredicate::ule,
+                                             length, limit);
+  builder.create<cf::AssertOp>(loc, valid, "invalid array length");
+  Value zero = constant(0);
+  builder.create<cf::AssertOp>(loc, equal(array.offset(builder, loc), zero),
+                               "array offset must be zero");
+  builder.create<cf::AssertOp>(
+      loc, equal(array.stride(builder, loc, 0), constant(1)),
+      "array stride must be one");
+
+  Value aligned = array.alignedPtr(builder, loc);
+  Value storage = builder.create<LLVM::AndOp>(
+      loc, nonNull(builder, loc, array.allocatedPtr(builder, loc)),
+      nonNull(builder, loc, aligned));
+  Value address =
+      builder.create<LLVM::PtrToIntOp>(loc, length.getType(), aligned);
+  Value lowBits =
+      builder.create<LLVM::AndOp>(loc, address, constant(elementBytes - 1));
+  Value usable =
+      builder.create<LLVM::AndOp>(loc, storage, equal(lowBits, zero));
+  Value ok = builder.create<LLVM::OrOp>(loc, equal(length, zero), usable);
+  builder.create<cf::AssertOp>(loc, ok, "invalid array storage");
+}
+
+void checkCInterfaces(ModuleOp module) {
+  // Only C callers pass pointers to descriptors. Check the actual fields in
+  // the generated wrappers before the identity-layout memref assumptions apply.
+  for (auto function : module.getOps<LLVM::LLVMFuncOp>()) {
+    if (!function.getSymName().starts_with("_mlir_ciface_sisal_"))
+      continue;
+    Block &entry = function.getBody().front();
+    OpBuilder builder = OpBuilder::atBlockBegin(&entry);
+    for (Value arg : entry.getArguments()) {
+      if (isa<LLVM::LLVMPointerType>(arg.getType()))
+        builder.create<cf::AssertOp>(function.getLoc(),
+                                     nonNull(builder, function.getLoc(), arg),
+                                     "null array descriptor or result pointer");
+    }
+    // Each input descriptor is loaded once. Array results are output slots.
+    for (auto load : entry.getOps<LLVM::LoadOp>()) {
+      builder.setInsertionPointAfter(load);
+      checkDescriptor(builder, load);
+    }
+  }
+}
+
 std::unique_ptr<llvm::Module> lowerModule(mlir::ModuleOp module,
                                           llvm::LLVMContext &llvmContext) {
   auto &context = *module.getContext();
@@ -34,9 +105,13 @@ std::unique_ptr<llvm::Module> lowerModule(mlir::ModuleOp module,
   passes.addPass(mlir::createConvertMathToLLVMPass());
   passes.addPass(mlir::createArithToLLVMConversionPass());
   passes.addPass(mlir::createConvertFuncToLLVMPass());
-  passes.addPass(mlir::createConvertControlFlowToLLVMPass());
-  passes.addPass(mlir::createReconcileUnrealizedCastsPass());
   if (mlir::failed(passes.run(module)))
+    return nullptr;
+  checkCInterfaces(module);
+  mlir::PassManager finish(&context);
+  finish.addPass(mlir::createConvertControlFlowToLLVMPass());
+  finish.addPass(mlir::createReconcileUnrealizedCastsPass());
+  if (mlir::failed(finish.run(module)))
     return nullptr;
 
   mlir::registerBuiltinDialectTranslation(context);

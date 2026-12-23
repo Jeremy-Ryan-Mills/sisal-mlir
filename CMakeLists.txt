@@ -14,7 +14,7 @@ target_link_libraries(sisalc PRIVATE SisalDialect MLIRArithDialect MLIRControlFl
                       MLIRFuncDialect MLIRFuncInlinerExtension MLIRTransforms
                       MLIRMemRefDialect MLIRSCFDialect
                       MLIRSCFToControlFlow MLIRMemRefToLLVM MLIRArithToLLVM MLIRMathToLLVM
-                      MLIRFuncToLLVM MLIRControlFlowToLLVM MLIRReconcileUnrealizedCasts
+                      MLIRFuncToLLVM MLIRLLVMCommonConversion MLIRControlFlowToLLVM MLIRReconcileUnrealizedCasts
                       MLIRBuiltinToLLVMIRTranslation MLIRLLVMToLLVMIRTranslation
                       MLIRTargetLLVMIRExport)
 if(LLVM_LINK_LLVM_DYLIB)

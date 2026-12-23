@@ -26,6 +26,8 @@ void sisal::emitCHeader(const std::vector<ir::Function> &functions,
 #ifndef SISAL_MLIR_ARRAY_TYPES
 #define SISAL_MLIR_ARRAY_TYPES
 // Contiguous borrowed storage: offset = 0, stride = 1, length >= 0.
+// Nonempty arrays require both pointers and a 4-byte aligned data pointer.
+// Descriptor and result pointers must always be non-null.
 // Pass the logical lower bound after each array argument.
 typedef struct {
   const float *allocated;

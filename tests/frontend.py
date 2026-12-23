@@ -634,6 +634,19 @@ class FrontendTests(unittest.TestCase):
         self.assertRegex(result.stdout, r"memref.store .*?, %arg2\[")
         self.assertIn("memref<2xi32>", result.stdout)
 
+    def test_spirv_emission(self):
+        result = subprocess.run(
+            [COMPILER, "-O1", "--emit-spirv", "examples/scale_bias_relu.sis"],
+            env={"PATH": ""}, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout[:4], b"\x03\x02\x23\x07")
+        self.assertEqual(len(result.stdout) % 4, 0)
+        result = invoke(["--emit-spirv", "examples/softmax.sis"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("single map", result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_gpu_rejections(self):
         for path, reason in [("dot_product", "return a real array"), ("softmax", "single map")]:
             result = invoke(["-O1", "--emit-gpu", f"examples/{path}.sis"])

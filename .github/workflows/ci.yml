@@ -13,12 +13,14 @@ jobs:
       - name: Install LLVM and MLIR 18
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y cmake ninja-build g++ python3 clang-format-18 llvm-18-dev libmlir-18-dev mlir-18-tools
+          sudo apt-get install --no-install-recommends -y cmake ninja-build g++ python3 clang-format-18 llvm-18-dev libmlir-18-dev mlir-18-tools spirv-tools
           echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
       - name: Check C and C++ formatting
         run: git ls-files '*.cpp' '*.h' '*.c' | xargs clang-format-18 --dry-run --Werror
       - name: Build and test compiler
         run: tests/native/run.sh
+      - name: Validate Vulkan shaders
+        run: tests/gpu/spirv.sh
       - name: Check benchmark runner
         run: |
           python3 bench/squared_distance.py --sizes 16 1048576 --samples 1 > build/benchmark-smoke.json

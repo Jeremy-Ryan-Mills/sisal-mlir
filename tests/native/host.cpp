@@ -63,10 +63,15 @@ static void checkArrayResults() {
   sisal_release_f32(&result);
 
   sisal_array_f32 empty{nullptr, nullptr, 0, 0, 1};
+  equal(_mlir_ciface_sisal_dot_product(&empty, -7, &empty, 0, 0), 0.0F);
   _mlir_ciface_sisal_copy_vector(&result, &empty, -7);
   equal(result.array.length, int64_t{0});
   equal(result.origin, -7);
   sisal_release_f32(&result);
+
+  // The start of the aligned data need not be the allocation's base.
+  sisal_array_f32 slice{inputs.data(), inputs.data() + 1, 0, 2, 1};
+  equal(_mlir_ciface_sisal_sum_vector(&slice, -2, -2, -1), -1.0F);
 
   sisal_result_i32 indices;
   constexpr int32_t last = std::numeric_limits<int32_t>::max();
@@ -252,7 +257,33 @@ int main(int argc, char **argv) {
       _mlir_ciface_sisal_range_element(9, 8, 1);
     else if (test == "returned-array-bounds")
       _mlir_ciface_sisal_index_at(1);
-    else if (test == "negative-length" || test == "copy-size-overflow") {
+    else if (test == "null-descriptor")
+      _mlir_ciface_sisal_integer_element(nullptr, 1, 1);
+    else if (test == "null-result")
+      _mlir_ciface_sisal_make_indices(nullptr, 1, 1);
+    else if (test == "negative-input-length") {
+      float value = 2.0F;
+      sisal_array_f32 valid{&value, &value, 0, 1, 1};
+      sisal_array_f32 invalid{&value, &value, 0, -1, 1};
+      _mlir_ciface_sisal_dot_product(&valid, 1, &invalid, 1, 1);
+    } else if (test == "bad-offset" || test == "bad-stride" ||
+               test == "null-base" || test == "null-data" ||
+               test == "unaligned-data") {
+      int32_t values[] = {1, 2};
+      sisal_array_i32 invalid{values, values, 0, 1, 1};
+      if (test == "bad-offset")
+        invalid.offset = 1;
+      else if (test == "bad-stride")
+        invalid.stride = 2;
+      else if (test == "null-base")
+        invalid.allocated = nullptr;
+      else if (test == "null-data")
+        invalid.aligned = nullptr;
+      else
+        invalid.aligned = reinterpret_cast<const int32_t *>(
+            reinterpret_cast<const char *>(values) + 1);
+      _mlir_ciface_sisal_integer_element(&invalid, -1, -1);
+    } else if (test == "negative-length" || test == "copy-size-overflow") {
       float element = 1.0F;
       int64_t length = test == "negative-length" ? -1 : int64_t{1} << 62;
       sisal_array_f32 invalid{&element, &element, 0, length, 1};

@@ -48,7 +48,9 @@ for mode in -O0 -O1; do
             conditional-bounds guarded-sum-bounds factorial-overflow helper-bounds \
             inlined-trap-order negate-overflow divide-zero divide-negative-zero \
             divide-overflow scaled-sum-zero greatest-bounds returned-array-bounds \
-            negative-length copy-size-overflow map-trap-order map-source-bounds softmax-bounds; do
+            negative-length copy-size-overflow map-trap-order map-source-bounds softmax-bounds \
+            null-descriptor null-result negative-input-length bad-offset bad-stride \
+            null-base null-data unaligned-data; do
             status=0
             "$work/host" "$case" > "$work/trap.log" 2>&1 || status=$?
             # The LLVM lowering of cf.assert calls abort (SIGABRT = 6 on Linux).
@@ -67,8 +69,20 @@ for mode in -O0 -O1; do
             divide-overflow)
                 grep -F "real division overflow" "$work/trap.log" > /dev/null
                 ;;
-            negative-length|copy-size-overflow)
+            negative-length|negative-input-length|copy-size-overflow)
                 grep -F "invalid array length" "$work/trap.log" > /dev/null
+                ;;
+            null-descriptor|null-result)
+                grep -F "null array descriptor or result pointer" "$work/trap.log" > /dev/null
+                ;;
+            bad-offset)
+                grep -F "array offset must be zero" "$work/trap.log" > /dev/null
+                ;;
+            bad-stride)
+                grep -F "array stride must be one" "$work/trap.log" > /dev/null
+                ;;
+            null-base|null-data|unaligned-data)
+                grep -F "invalid array storage" "$work/trap.log" > /dev/null
                 ;;
             esac
         done

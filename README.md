@@ -29,7 +29,7 @@ Unary `exp(x)` (natural exponential) and `sqrt(x)` (square root) are project ext
 
 The [squared-distance example](examples/squared_distance.sis) uses `let` and `returns array of` to build a temporary array of differences, then sums their squares in a second loop. A nonempty array inherits the range’s lower bound. An empty range produces an array with origin 1. Functions accept scalar or array arguments and return one scalar or numeric vector. Conditional expressions still require scalar branches. Calls support recursion. Declare later functions with `forward function` headers after type aliases, following [SISAL’s declaration rules](https://kestrel.nmt.edu/~raymond/software/sisal/tutorial/14.Funcs.progs.html).
 
-Use `sisalc -O1 --emit-mlir` to inline function calls and fuse eligible array producers into ordered real reductions. Squared distance becomes one loop with no temporary array. Fusion preserves checked source reads and floating-point order. The default `-O0` keeps the two-loop baseline.
+Use `sisalc -O1 --emit-mlir` to inline function calls and fuse eligible array producers into ordered real sums and into `greatest` or `least` for both numeric types. Squared distance becomes one loop with no temporary array. Fusion preserves checked source reads and floating-point order. Integer sums keep their producer separate because overflow could otherwise mask a later producer error. The default `-O0` keeps the two-loop baseline.
 
 The [ReLU array example](examples/relu_array_sum.sis) applies a conditional to each element before summing. At `-O1` the compiler fuses both loops while keeping any branch-local reads inside their guards.
 

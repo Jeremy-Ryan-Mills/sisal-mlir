@@ -21,7 +21,7 @@ void registerLowerToSCFPass();
 // Fuse eligible producer chains before considering their final reduction.
 std::unique_ptr<mlir::Pass> createFuseArrayMapsPass();
 void registerFuseArrayMapsPass();
-// Fuse eligible array producers into ordered real reductions.
+// Fuse eligible array producers into ordered real sums and numeric extrema.
 std::unique_ptr<mlir::Pass> createFuseArrayReductionPass();
 void registerFuseArrayReductionPass();
 } // namespace sisal

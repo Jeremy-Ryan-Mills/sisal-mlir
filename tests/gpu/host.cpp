@@ -45,6 +45,14 @@ void checkTails(const Kernel &relu) {
         expected.back() = inputs[0].back() = sign + 3.0F;
       map.run(inputs, {}, output);
       check(output, expected);
+      if (!n) {
+        expectInvalid([&] { map.timeDispatchNs(inputs, {}, output); });
+      } else if (map.deviceInfo().timestampValidBits) {
+        inputs[0].back() = expected.back() = sign + 6.0F;
+        if (map.timeDispatchNs(inputs, {}, output) < 0)
+          throw std::runtime_error("negative Vulkan dispatch interval");
+        check(output, expected);
+      }
     }
   }
 }

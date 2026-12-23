@@ -61,7 +61,9 @@ build/compiler/sisalc -O1 --parallel --emit-mlir examples/scale_bias_relu.sis | 
 
 ### Standalone GPU kernels
 
-`--emit-gpu` produces a device-only MLIR `gpu.module` with one kernel. The file must define one function taking one or more real arrays, optional real scalars and two final integer parameters for the inclusive range. Its result must be a single real array map after optimization. Use `-O1` to fuse eligible maps first. Reads must use the loop index. Reductions, checked arithmetic and guarded reads are diagnosed at the source.
+`--emit-gpu` produces a device-only MLIR `gpu.module` with one kernel. The file must define one function taking one or more real arrays, optional real scalars and two final integer parameters for the inclusive range. Its result must be a single real array map after optimization. Use `-O1` to fuse eligible maps first.
+
+Reads must use the loop index. A scalar `if` must simplify to a selection between available values, as in [vector ReLU](examples/relu.sis). Arithmetic inside a branch can leave control flow that the GPU subset rejects. Reductions, checked arithmetic and guarded reads are diagnosed at the source.
 
 ```sh
 build/compiler/sisalc -O1 --emit-gpu examples/scale_bias_relu.sis | mlir-opt --verify-each
@@ -92,6 +94,8 @@ tests/gpu/vulkan.sh
 The test prints the device name. CI uses Mesa's software Vulkan driver from `mesa-vulkan-drivers`. To select it locally, set `VK_DRIVER_FILES` to the path of its `lvp_icd*.json` file.
 
 Construct `sisal::vulkan::Map` with a trusted compiler-generated shader, its matching entry point and argument counts, the slice length and an optional device index. `run` checks input lengths and argument counts, uploads inputs and parameters, dispatches the shader and copies the result back before returning. A map reuses its pipeline and device buffers across calls. The caller selects the logical slices and retains their lower bound.
+
+Staging buffers require host-visible, coherent memory. The runner prefers host-cached memory for the result because the CPU reads it after every dispatch. If the device offers no compatible cached type, the first compatible coherent type is used.
 
 ## Array results from C and C++
 
@@ -143,6 +147,27 @@ The [helper variant](examples/squared_distance_helpers.sis) measures the same sq
 The vector map benchmarks validate every element against a separately rounded f32 reference and require bitwise agreement between modes. Each measurement includes the input and output SHA-256 hashes and the scalar parameters. Timings include allocation and release of the returned vector. The `baseline_over_fused` field compares `-O0` with `-O1` even for single maps with no fusion opportunity.
 
 Softmax uses deterministic logits near 1,000. It requires bitwise agreement between modes and checks every probability against an ordered f32 reference with a relative tolerance of `2e-6` for math library rounding. The report also gives the maximum absolute error against an f64 reference and the absolute deviation of the probability sum from one. Ordered f32 summation can accumulate rounding error on long vectors.
+
+## Vulkan benchmarks
+
+After building the compiler, build the optional runner and use the same map workloads as the CPU benchmarks.
+
+```sh
+tests/gpu/vulkan.sh
+python3 tests/gpu/benchmarks.py
+python3 bench/vulkan.py --kernel relu_vector > build/vulkan-relu.json
+python3 bench/vulkan.py --kernel scale_bias_relu > build/vulkan-scale-bias-relu.json
+python3 bench/vulkan.py --kernel saxpy > build/vulkan-saxpy.json
+```
+
+Use `--device` to select a Vulkan physical device by index (default 0). The report identifies the device name, type, driver and timestamp resolution. Check the type before interpreting results. Mesa llvmpipe reports `Cpu`. The benchmark requires a compute queue with timestamp support.
+
+The runner compiles once with `-O1 --emit-spirv`, validates the shader and checks both execution paths bitwise against the CPU benchmark's f32 reference. For each size, compare `input_sha256`, `scalars` and `output_sha256` across reports. The sizes, three warmups per path, iterations per sample and 11 alternating samples follow the CPU protocol. Each sample is the mean time per call in nanoseconds.
+
+- `round_trip` measures a synchronous `Map::run` call with the host's steady clock, including staging copies, transfers, queue submission, dispatch, wait and readback.
+- `dispatch` uses Vulkan timestamps around the compute dispatch in a separate call. Inputs are already on the device at the first timestamp. The second timestamp precedes readback.
+
+Both paths reuse the pipeline, buffers and output vector. Compilation, device setup, validation and Python process overhead are outside the timings. CPU map timings include the native call from Python and result allocation and release. Compare the full round trip when the caller needs results in host memory.
 
 ## VS Code
 

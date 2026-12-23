@@ -38,9 +38,8 @@ class MapWorkload:
         values = (self.element(*row, *self.scalars) for row in zip(*arrays))
         return array("f", values).tobytes()
 
-    def validate(self, arrays, output):
-        if output != self.reference(arrays):
-            raise RuntimeError(f"{self.symbol} disagrees with the f32 reference at length {len(arrays[0])}")
+    def fingerprints(self, arrays, output):
+        """Identify the exact vectors and parameters after bitwise validation."""
         return {
             "input_sha256": [hashlib.sha256(values).hexdigest() for values in arrays],
             "scalars": self.scalars,
@@ -49,7 +48,9 @@ class MapWorkload:
 
     def prepare(self, functions, arrays, arguments):
         calls, output = prepare_vectors(functions, arrays, arguments, self.scalars)
-        return calls, self.validate(arrays, output)
+        if output != self.reference(arrays):
+            raise RuntimeError(f"{self.symbol} disagrees with the f32 reference at length {len(arrays[0])}")
+        return calls, self.fingerprints(arrays, output)
 
 
 WORKLOADS = {

@@ -14,6 +14,13 @@ struct Kernel {
   uint32_t inputs, scalars;
 };
 
+struct DeviceInfo {
+  std::string name, type;
+  uint32_t vendorID, deviceID, apiVersion, driverVersion;
+  uint32_t timestampValidBits;
+  float timestampPeriodNs;
+};
+
 // Reuse one compute pipeline and its buffers for a fixed map length. Calls
 // are synchronous. Invalid arguments and Vulkan failures throw exceptions.
 class Map {
@@ -27,7 +34,13 @@ public:
   // An empty map clears the output without dispatching.
   void run(const std::vector<std::vector<float>> &inputs,
            const std::vector<float> &scalars, std::vector<float> &output);
+  // Run the same map and return the device timestamp interval around dispatch.
+  // Throws for an empty map or a compute queue without timestamp support.
+  double timeDispatchNs(const std::vector<std::vector<float>> &inputs,
+                        const std::vector<float> &scalars,
+                        std::vector<float> &output);
   std::string deviceName() const;
+  DeviceInfo deviceInfo() const;
 
 private:
   struct State;

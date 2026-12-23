@@ -112,6 +112,14 @@ def ordered_sum(terms):
     return total
 
 
+def iterations_per_sample(length):
+    return max(1, min(1000, 1_000_000 // length))
+
+
+def timing(samples):
+    return {"median_ns": statistics.median(samples), "samples_ns": samples}
+
+
 def measure(functions, length, samples, inputs, prepare):
     started = time.perf_counter()
     arrays = inputs(length)
@@ -128,7 +136,7 @@ def measure(functions, length, samples, inputs, prepare):
         for _ in range(3):
             call()
 
-    iterations = max(1, min(1000, 1_000_000 // length))
+    iterations = iterations_per_sample(length)
     times = {mode: [] for mode in calls}
     modes = list(calls)
     for sample in range(samples):
@@ -140,10 +148,7 @@ def measure(functions, length, samples, inputs, prepare):
             for _ in range(iterations):
                 call()
             times[mode].append((time.perf_counter_ns() - started) / iterations)
-    results = {
-        mode: {"median_ns": statistics.median(values), "samples_ns": values}
-        for mode, values in times.items()
-    }
+    results = {mode: timing(values) for mode, values in times.items()}
     return {
         "length": length,
         "input_setup_seconds": setup_seconds,
@@ -161,22 +166,43 @@ def positive(value):
     return number
 
 
-def parse_arguments(description, variants):
+def parse_arguments(description, variants, *, vulkan=False):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--compiler", type=pathlib.Path, default=ROOT / "build/compiler/sisalc")
     parser.add_argument("--sizes", type=positive, nargs="+", default=[1024, 65536, 1048576])
     parser.add_argument("--samples", type=positive, default=11)
+    if vulkan:
+        parser.add_argument("--device", type=int, default=0, help="Vulkan physical device index")
     if len(variants) > 1:
         parser.add_argument("--kernel", choices=variants, default=next(iter(variants)))
     else:
         parser.set_defaults(kernel=next(iter(variants)))
     args = parser.parse_args()
     if sys.platform != "linux" or ctypes.sizeof(ctypes.c_void_p) != 8:
-        parser.error("this native benchmark requires 64-bit Linux")
+        parser.error("this benchmark requires 64-bit Linux")
+    if vulkan and not 0 <= args.device < 2**32:
+        parser.error("--device must be a non-negative 32-bit index")
     args.compiler = args.compiler.resolve()
     if not args.compiler.is_file():
         parser.error(f"build the compiler first: {args.compiler}")
     return args
+
+
+def report_metadata(args, source):
+    return {
+        "kernel": args.kernel,
+        "kernel_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "source_commit": run(["git", "rev-parse", "HEAD"], cwd=ROOT).stdout.strip(),
+        "working_tree_dirty": bool(run(["git", "status", "--porcelain"], cwd=ROOT).stdout),
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "compiler_version": run([str(args.compiler), "--version"]).stdout.strip(),
+        "compiler": str(args.compiler),
+        "compiler_sha256": hashlib.sha256(args.compiler.read_bytes()).hexdigest(),
+        "cpu_model": next((line.partition(":")[2].strip()
+                           for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines()
+                           if line.startswith("model name")), None),
+    }
 
 
 def run_benchmark(args, kernel, inputs, prepare, *, timing_scope, correctness):
@@ -193,18 +219,7 @@ def run_benchmark(args, kernel, inputs, prepare, *, timing_scope, correctness):
             functions = {mode: kernel[1] for mode, kernel in kernels.items()}
             measurements = [measure(functions, size, args.samples, inputs, prepare) for size in args.sizes]
         report = {
-            "kernel": args.kernel,
-            "kernel_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
-            "source_commit": run(["git", "rev-parse", "HEAD"], cwd=ROOT).stdout.strip(),
-            "working_tree_dirty": bool(run(["git", "status", "--porcelain"], cwd=ROOT).stdout),
-            "platform": platform.platform(),
-            "machine": platform.machine(),
-            "compiler_version": run([str(compiler), "--version"]).stdout.strip(),
-            "compiler": str(compiler),
-            "compiler_sha256": hashlib.sha256(compiler.read_bytes()).hexdigest(),
-            "cpu_model": next((line.partition(":")[2].strip()
-                               for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines()
-                               if line.startswith("model name")), None),
+            **report_metadata(args, source),
             "llvm_codegen_optimization": 3,
             "timing_scope": timing_scope,
             "correctness": correctness,

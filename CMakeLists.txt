@@ -9,11 +9,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_subdirectory(mlir)
 
 add_executable(sisalc src/main.cpp src/Parser.cpp src/Check.cpp src/Codegen.cpp
-               src/LLVM.cpp src/RuntimeChecks.cpp src/CHeader.cpp)
+               src/LLVM.cpp src/RuntimeChecks.cpp src/CHeader.cpp src/GPU.cpp)
 target_include_directories(sisalc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS} ${MLIR_INCLUDE_DIRS})
 target_link_libraries(sisalc PRIVATE SisalDialect MLIRArithDialect MLIRControlFlowDialect
                       MLIRFuncDialect MLIRFuncInlinerExtension MLIRTransforms
-                      MLIRMemRefDialect MLIRSCFDialect
+                      MLIRMemRefDialect MLIRSCFDialect MLIRGPUDialect
                       MLIRSCFToControlFlow MLIRMemRefToLLVM MLIRArithToLLVM MLIRMathToLLVM
                       MLIRFuncToLLVM MLIRLLVMCommonConversion MLIRControlFlowToLLVM MLIRReconcileUnrealizedCasts
                       MLIRBuiltinToLLVMIRTranslation MLIRLLVMToLLVMIRTranslation

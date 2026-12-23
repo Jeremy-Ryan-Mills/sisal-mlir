@@ -604,6 +604,65 @@ class FrontendTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.count('"sisal.array_of"'), arrays)
 
+    def test_gpu_maps(self):
+        for options, name, slots in [([], "relu", 1), (["-O1"], "scale_bias_relu", 3)]:
+            with self.subTest(name=name):
+                path = f"examples/{name}.sis"
+                result = invoke([*options, "--emit-gpu", path])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("gpu.func @sisal_", result.stdout)
+                self.assertIn("gpu.known_block_size = array<i32: 128, 1, 1>", result.stdout)
+                self.assertIn(f"memref<{slots}xi32>", result.stdout)
+                before, body = result.stdout.split("scf.if ")
+                self.assertIn("gpu.global_id", before)
+                self.assertIn("arith.cmpi ult", before)
+                self.assertNotIn("memref.load %arg0", before)
+                self.assertIn("memref.load %arg0", body)
+                self.assertEqual(body.count("arith.bitcast"), slots - 1)
+                self.assertEqual(body.count("memref.store "), 1)
+                self.assertIn("arith.select", body)
+                self.assertIn(f'loc("{path}":', body)
+                for absent in ["memref.alloc", "cf.assert", "scf.for", '"sisal.']:
+                    self.assertNotIn(absent, result.stdout)
+
+        source = ("function f(a:array[real]; s:real; b:array[real]; lo,hi:integer returns array[real]) "
+                  "for i in lo,hi returns array of s * a[i] + b[i] end for end function")
+        result = invoke(["--emit-gpu", "-"], source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("memref.load %arg0", result.stdout)
+        self.assertIn("memref.load %arg1", result.stdout)
+        self.assertRegex(result.stdout, r"memref.store .*?, %arg2\[")
+        self.assertIn("memref<2xi32>", result.stdout)
+
+    def test_gpu_rejections(self):
+        for path, reason in [("dot_product", "return a real array"), ("softmax", "single map")]:
+            result = invoke(["-O1", "--emit-gpu", f"examples/{path}.sis"])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertIn(reason, result.stderr)
+
+        prefix = "function f(a:array [real]; lo,hi:integer returns array [real])\n"
+        for bounds, term, reason in [
+            ("lo,hi", "a[lo]", "at the loop index"),
+            ("lo,hi", "a[i + 1]", "nontrapping"),
+            ("lo,hi", "a[i] / a[i]", "nontrapping"),
+            ("lo,hi", "if a[i] > 0.0 then a[i] else 0.0 end if", "nontrapping"),
+            ("1,hi", "a[i]", "two final integer parameters"),
+        ]:
+            with self.subTest(term=term, bounds=bounds):
+                source = prefix + f"for i in {bounds} returns array of {term} end for end function"
+                result = invoke(["-O1", "--emit-gpu", "-"], source)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn('loc("-":2:', result.stderr)
+                self.assertIn(reason, result.stderr)
+
+        source = prefix + "for i in lo,hi returns array of a[i] end for end function\n"
+        result = invoke(["--emit-gpu", "-"], source + "function g(returns integer) 1 end function")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("exactly one SISAL function", result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_parallel_maps(self):
         for name in ["relu", "scale_bias_relu"]:
             path = f"examples/{name}.sis"

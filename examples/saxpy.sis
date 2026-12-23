@@ -1,0 +1,6 @@
+function saxpy(x, y: array [real]; alpha: real;
+               lo, hi: integer returns array [real])
+    for i in lo, hi
+    returns array of alpha * x[i] + y[i]
+    end for
+end function

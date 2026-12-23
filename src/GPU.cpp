@@ -1,4 +1,5 @@
 #include "GPU.h"
+#include "GPUABI.h"
 #include "RangeUtils.h"
 #include "Sisal.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -104,8 +105,9 @@ void emitKernel(OpBuilder &builder, func::FuncOp function, MapKernel &kernel) {
                                      builder.getFunctionType(types, {}));
   gpuFunc->setAttr(gpu::GPUDialect::getKernelFuncAttrName(),
                    builder.getUnitAttr());
-  gpuFunc->setAttr(gpu::GPUFuncOp::getKnownBlockSizeAttrName(),
-                   builder.getDenseI32ArrayAttr({128, 1, 1}));
+  gpuFunc->setAttr(
+      gpu::GPUFuncOp::getKnownBlockSizeAttrName(),
+      builder.getDenseI32ArrayAttr({sisal::mapWorkgroupSize, 1, 1}));
   builder.setInsertionPointToStart(&gpuFunc.getBody().front());
 
   IRMapping mapping;

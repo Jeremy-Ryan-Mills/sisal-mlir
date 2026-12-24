@@ -47,11 +47,54 @@ uint32_t groupCount(uint32_t count) {
 
 // Keep Vulkan-Hpp dispatch and ownership types inside one translation unit.
 // Its dispatch loader has a different layout in debug and release builds.
+struct Device::State {
+  explicit State(uint32_t deviceIndex);
+  vk::Device open();
+
+  vk::UniqueInstance instance;
+  vk::PhysicalDevice physical;
+  vk::PhysicalDeviceProperties properties;
+  uint32_t family, timestampValidBits;
+  vk::UniqueDevice device;
+  vk::Queue queue;
+  size_t activeAllocations = 0;
+};
+
+Device::Device(uint32_t index) : state(std::make_shared<State>(index)) {}
+
+Device::State::State(uint32_t deviceIndex) {
+  vk::ApplicationInfo app("sisal-mlir", 1, nullptr, 0, VK_API_VERSION_1_1);
+  instance = vk::createInstanceUnique({{}, &app});
+  auto devices = instance->enumeratePhysicalDevices();
+  if (deviceIndex >= devices.size())
+    throw std::runtime_error("Vulkan device index " +
+                             std::to_string(deviceIndex) + " is unavailable");
+  physical = devices[deviceIndex];
+  properties = physical.getProperties();
+  if (properties.apiVersion < VK_API_VERSION_1_1)
+    throw std::runtime_error("SISAL shaders require Vulkan 1.1");
+
+  auto families = physical.getQueueFamilyProperties();
+  family = computeFamily(families);
+  timestampValidBits = families[family].timestampValidBits;
+}
+
+// Empty maps need device limits but never submit commands.
+vk::Device Device::State::open() {
+  if (device)
+    return *device;
+  float priority = 1.0F;
+  vk::DeviceQueueCreateInfo queueInfo({}, family, 1, &priority);
+  device = physical.createDeviceUnique({{}, queueInfo});
+  queue = device->getQueue(family, 0);
+  return *device;
+}
+
 struct Map::State {
   enum class Resident { None, Inputs, Result };
 
-  State(const std::vector<Kernel> &kernels, size_t length,
-        uint32_t deviceIndex);
+  State(const Device &owner, const std::vector<Kernel> &kernels, size_t length);
+  ~State() { context->activeAllocations -= allocationCount; }
   void run(vk::CommandBuffer compute,
            const std::vector<std::vector<float>> &inputs,
            const std::vector<float> &scalars, std::vector<float> &output);
@@ -95,12 +138,9 @@ struct Map::State {
   size_t inputCount = 1, scalarCount = 0;
   uint32_t count;
   Resident resident = Resident::None;
-  vk::UniqueInstance instance;
-  vk::PhysicalDevice physical;
-  vk::PhysicalDeviceProperties deviceProperties;
-  uint32_t timestampValidBits;
-  vk::UniqueDevice device;
-  vk::Queue queue;
+  std::shared_ptr<Device::State> context;
+  size_t allocationCount = 0;
+  vk::Device device;
   std::vector<Upload> vectors;
   Buffer readback;
   std::array<Buffer, 2> results;
@@ -115,28 +155,33 @@ Map::Map(const Kernel &kernel, size_t length, uint32_t deviceIndex)
 
 Map::Map(const std::vector<Kernel> &kernels, size_t length,
          uint32_t deviceIndex)
-    : state(std::make_unique<State>(kernels, length, deviceIndex)) {}
+    : Map(Device(deviceIndex), kernels, length) {}
+
+Map::Map(const Device &device, const std::vector<Kernel> &kernels,
+         size_t length)
+    : state(std::make_unique<State>(device, kernels, length)) {}
 
 Map::~Map() = default;
 
 std::string Map::deviceName() const {
-  return state->deviceProperties.deviceName.data();
+  return state->context->properties.deviceName.data();
 }
 
 DeviceInfo Map::deviceInfo() const {
-  const auto &properties = state->deviceProperties;
+  const auto &properties = state->context->properties;
   return {deviceName(),
           vk::to_string(properties.deviceType),
           properties.vendorID,
           properties.deviceID,
           properties.apiVersion,
           properties.driverVersion,
-          state->timestampValidBits,
+          state->context->timestampValidBits,
           properties.limits.timestampPeriod};
 }
 
-Map::State::State(const std::vector<Kernel> &kernels, size_t length,
-                  uint32_t deviceIndex) {
+Map::State::State(const Device &owner, const std::vector<Kernel> &kernels,
+                  size_t length)
+    : context(owner.state) {
   if (kernels.empty())
     throw std::invalid_argument("expected at least one map kernel");
   for (const auto &kernel : kernels) {
@@ -152,41 +197,26 @@ Map::State::State(const std::vector<Kernel> &kernels, size_t length,
         "map length exceeds the 32-bit kernel interface");
   count = static_cast<uint32_t>(length);
 
-  vk::ApplicationInfo app("sisal-mlir", 1, nullptr, 0, VK_API_VERSION_1_1);
-  instance = vk::createInstanceUnique({{}, &app});
-  auto devices = instance->enumeratePhysicalDevices();
-  if (deviceIndex >= devices.size())
-    throw std::runtime_error("Vulkan device index " +
-                             std::to_string(deviceIndex) + " is unavailable");
-  physical = devices[deviceIndex];
-  deviceProperties = physical.getProperties();
-  if (deviceProperties.apiVersion < VK_API_VERSION_1_1)
-    throw std::runtime_error("SISAL shaders require Vulkan 1.1");
-
-  const auto &limits = deviceProperties.limits;
+  const auto &limits = context->properties.limits;
   if (groupCount(count) > limits.maxComputeWorkGroupCount[0] ||
       mapWorkgroupSize > limits.maxComputeWorkGroupSize[0] ||
       mapWorkgroupSize > limits.maxComputeWorkGroupInvocations)
     throw std::invalid_argument("map dispatch exceeds Vulkan workgroup limits");
-  auto families = physical.getQueueFamilyProperties();
-  uint32_t family = computeFamily(families);
-  timestampValidBits = families[family].timestampValidBits;
   if (!count)
     return;
 
-  float priority = 1.0F;
-  vk::DeviceQueueCreateInfo queueInfo({}, family, 1, &priority);
-  device = physical.createDeviceUnique({{}, queueInfo});
-  queue = device->getQueue(family, 0);
+  device = context->open();
   createChain(kernels);
-  commandPool = device->createCommandPoolUnique({{}, family});
+  commandPool = device.createCommandPoolUnique({{}, context->family});
   upload = recordUpload();
   compute = recordDispatch();
   download = recordDownload();
+  // Publish the charge only after all allocations and recording succeeded.
+  context->activeAllocations += allocationCount;
 }
 
 void Map::State::createChain(const std::vector<Kernel> &kernels) {
-  const auto &limits = deviceProperties.limits;
+  const auto &limits = context->properties.limits;
   vk::DeviceSize vectorBytes = uint64_t{count} * sizeof(float);
   for (const auto &kernel : kernels) {
     uint64_t bindings = uint64_t{kernel.inputs} + 2;
@@ -203,8 +233,9 @@ void Map::State::createChain(const std::vector<Kernel> &kernels) {
 
   // Two buffers per upload, one for readback and at most two for results.
   size_t resultCount = kernels.size() == 1 ? 1 : 2;
-  if (2 * (inputCount + kernels.size()) + 1 + resultCount >
-      limits.maxMemoryAllocationCount)
+  allocationCount = 2 * (inputCount + kernels.size()) + 1 + resultCount;
+  if (allocationCount >
+      limits.maxMemoryAllocationCount - context->activeAllocations)
     throw std::invalid_argument(
         "map chain exceeds Vulkan memory allocation limit");
 
@@ -254,9 +285,9 @@ Map::State::Buffer Map::State::allocate(vk::DeviceSize bytes,
                                         vk::MemoryPropertyFlags properties,
                                         vk::MemoryPropertyFlags preferred) {
   Buffer buffer;
-  buffer.handle = device->createBufferUnique({{}, bytes, usage});
-  auto required = device->getBufferMemoryRequirements(*buffer.handle);
-  auto memory = physical.getMemoryProperties();
+  buffer.handle = device.createBufferUnique({{}, bytes, usage});
+  auto required = device.getBufferMemoryRequirements(*buffer.handle);
+  auto memory = context->physical.getMemoryProperties();
   std::optional<uint32_t> selected;
   for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
     auto flags = memory.memoryTypes[i].propertyFlags;
@@ -272,8 +303,8 @@ Map::State::Buffer Map::State::allocate(vk::DeviceSize bytes,
   }
   if (!selected)
     throw std::runtime_error("no compatible Vulkan memory type for map buffer");
-  buffer.memory = device->allocateMemoryUnique({required.size, *selected});
-  device->bindBufferMemory(*buffer.handle, *buffer.memory, 0);
+  buffer.memory = device.allocateMemoryUnique({required.size, *selected});
+  device.bindBufferMemory(*buffer.handle, *buffer.memory, 0);
   return buffer;
 }
 
@@ -284,26 +315,26 @@ void Map::State::createPipeline(Step &step, const Kernel &kernel,
   std::vector<vk::DescriptorSetLayoutBinding> bindings;
   for (uint32_t i = 0; i < buffers.size(); ++i)
     bindings.emplace_back(i, type, 1, compute);
-  step.setLayout = device->createDescriptorSetLayoutUnique({{}, bindings});
+  step.setLayout = device.createDescriptorSetLayoutUnique({{}, bindings});
   vk::DescriptorPoolSize size(type, static_cast<uint32_t>(buffers.size()));
-  step.pool = device->createDescriptorPoolUnique({{}, 1, size});
+  step.pool = device.createDescriptorPoolUnique({{}, 1, size});
   step.descriptors =
-      device->allocateDescriptorSets({*step.pool, *step.setLayout}).front();
+      device.allocateDescriptorSets({*step.pool, *step.setLayout}).front();
   for (uint32_t i = 0; i < buffers.size(); ++i) {
     vk::DescriptorBufferInfo info(buffers[i], 0, VK_WHOLE_SIZE);
     vk::WriteDescriptorSet write(step.descriptors, i, 0, 1, type, nullptr,
                                  &info);
-    device->updateDescriptorSets(write, {});
+    device.updateDescriptorSets(write, {});
   }
 
   auto code = readShader(kernel.path);
-  auto shader = device->createShaderModuleUnique({{}, code});
+  auto shader = device.createShaderModuleUnique({{}, code});
   step.pipelineLayout =
-      device->createPipelineLayoutUnique({{}, *step.setLayout});
+      device.createPipelineLayoutUnique({{}, *step.setLayout});
   vk::PipelineShaderStageCreateInfo stage({}, compute, *shader,
                                           kernel.entry.c_str());
-  auto created = device->createComputePipelineUnique(
-      {}, {{}, stage, *step.pipelineLayout});
+  auto created =
+      device.createComputePipelineUnique({}, {{}, stage, *step.pipelineLayout});
   if (created.result != vk::Result::eSuccess)
     throw std::runtime_error("Vulkan compute pipeline creation failed");
   step.pipeline = std::move(created.value);
@@ -311,7 +342,7 @@ void Map::State::createPipeline(Step &step, const Kernel &kernel,
 
 vk::CommandBuffer Map::State::beginCommands() {
   auto commands = device
-                      ->allocateCommandBuffers(
+                      .allocateCommandBuffers(
                           {*commandPool, vk::CommandBufferLevel::ePrimary, 1})
                       .front();
   commands.begin(vk::CommandBufferBeginInfo{});
@@ -421,19 +452,19 @@ double Map::timeDispatchNs(const std::vector<std::vector<float>> &inputs,
                            std::vector<float> &output) {
   if (!state->count)
     throw std::invalid_argument("cannot time an empty Vulkan dispatch");
-  auto bits = state->timestampValidBits;
-  double period = state->deviceProperties.limits.timestampPeriod;
+  auto bits = state->context->timestampValidBits;
+  double period = state->context->properties.limits.timestampPeriod;
   if (!bits || period <= 0)
     throw std::runtime_error(
         "Vulkan compute queue does not support timestamps");
   if (!state->timedCompute) {
-    state->queries = state->device->createQueryPoolUnique(
-        {{}, vk::QueryType::eTimestamp, 2});
+    state->queries =
+        state->device.createQueryPoolUnique({{}, vk::QueryType::eTimestamp, 2});
     state->timedCompute = state->recordDispatch(*state->queries);
   }
   state->run(state->timedCompute, inputs, scalars, output);
   uint64_t ticks[2];
-  auto result = state->device->getQueryPoolResults(
+  auto result = state->device.getQueryPoolResults(
       *state->queries, 0, 2, sizeof(ticks), ticks, sizeof(uint64_t),
       vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWait);
   if (result != vk::Result::eSuccess)
@@ -448,8 +479,8 @@ void Map::State::submit(std::initializer_list<vk::CommandBuffer> commands,
                         Resident completed) {
   resident = Resident::None;
   if (count) {
-    queue.submit(vk::SubmitInfo({}, {}, commands));
-    queue.waitIdle();
+    context->queue.submit(vk::SubmitInfo({}, {}, commands));
+    context->queue.waitIdle();
   }
   resident = completed;
 }
@@ -476,20 +507,20 @@ void Map::State::stageInputs(const std::vector<std::vector<float>> &inputs,
   size_t bytes = count * sizeof(float);
   for (size_t i = 0; i < inputCount; ++i) {
     auto memory = *vectors[i].staging.memory;
-    std::memcpy(device->mapMemory(memory, 0, bytes), inputs[i].data(), bytes);
-    device->unmapMemory(memory);
+    std::memcpy(device.mapMemory(memory, 0, bytes), inputs[i].data(), bytes);
+    device.unmapMemory(memory);
   }
   size_t offset = 0;
   for (const auto &step : steps) {
     auto params = *step.parameters.staging.memory;
     auto *words = static_cast<uint32_t *>(
-        device->mapMemory(params, 0, parameterBytes(step.scalars)));
+        device.mapMemory(params, 0, parameterBytes(step.scalars)));
     words[0] = count;
     if (step.scalars)
       std::memcpy(words + 1, scalars.data() + offset,
                   step.scalars * sizeof(float));
     offset += step.scalars;
-    device->unmapMemory(params);
+    device.unmapMemory(params);
   }
 }
 
@@ -499,7 +530,7 @@ void Map::State::copyOutput(std::vector<float> &output) {
     return;
   size_t bytes = count * sizeof(float);
   auto memory = *readback.memory;
-  std::memcpy(output.data(), device->mapMemory(memory, 0, bytes), bytes);
-  device->unmapMemory(memory);
+  std::memcpy(output.data(), device.mapMemory(memory, 0, bytes), bytes);
+  device.unmapMemory(memory);
 }
 } // namespace sisal::vulkan

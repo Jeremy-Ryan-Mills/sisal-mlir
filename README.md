@@ -111,6 +111,8 @@ chain.run({{-2, 4, 3}, {1, 2, -4}}, {0.5F, -2, 1}, output);
 
 One submission runs the entire chain. Intermediate vectors alternate between two device buffers. Only the final result is copied back. The timestamp interval includes all kernels and the barriers between them.
 
+To share a logical device and compute queue, create `Device device(0)` and pass it as the first argument to each map, as in `Map first(device, {saxpy}, 3)` and `Map second(device, {activation}, 3)`. Each map keeps the device alive and has independent buffers. Serialize construction, calls and destruction on that device.
+
 Staging buffers require host-visible, coherent memory. The runner prefers host-cached memory for the result because the CPU reads it after every dispatch. If the device offers no compatible cached type, the first compatible coherent type is used.
 
 ## Array results from C and C++

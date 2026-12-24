@@ -21,6 +21,20 @@ struct DeviceInfo {
   float timestampPeriodNs;
 };
 
+// Select one Vulkan device and compute queue for multiple maps. Serialize
+// construction, execution and destruction of maps sharing the same device.
+class Device {
+public:
+  explicit Device(uint32_t index = 0);
+  Device(const Device &) = delete;
+  Device &operator=(const Device &) = delete;
+
+private:
+  friend class Map;
+  struct State;
+  std::shared_ptr<State> state;
+};
+
 // Reuse compute pipelines and buffers for a fixed map length. Calls
 // are synchronous. Invalid arguments and Vulkan failures throw exceptions.
 class Map {
@@ -30,6 +44,8 @@ public:
   // first array. Supply the other arrays and all scalars in kernel order.
   Map(const std::vector<Kernel> &kernels, size_t length,
       uint32_t deviceIndex = 0);
+  // Maps retain the device independently and always own their own buffers.
+  Map(const Device &device, const std::vector<Kernel> &kernels, size_t length);
   ~Map();
   Map(const Map &) = delete;
   Map &operator=(const Map &) = delete;

@@ -3,6 +3,7 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 
 using sisal::vulkan::Kernel;
@@ -158,6 +159,30 @@ void checkChains(const Kernel &relu, const Kernel &scale, const Kernel &saxpy) {
       [&] { Map missing({relu, Kernel{"", "bad", 1, 0}}, 3); });
 }
 
+void checkSharedDevice(const Kernel &relu, const Kernel &saxpy) {
+  std::optional<Map> chain;
+  std::vector<float> output;
+  {
+    sisal::vulkan::Device device;
+    Map single(device, {relu}, 3);
+    single.upload({{8, -3, 1}}, {});
+    expectFailure<std::runtime_error>(
+        [&] { Map missing(device, {Kernel{"", "bad", 1, 0}}, 3); });
+    chain.emplace(device, std::vector<Kernel>{saxpy, relu}, 3);
+    chain->upload({{-2, 4, 3}, {2, 2, -4}}, {0.5F});
+    single.dispatch();
+    chain->dispatch();
+    single.download(output);
+    check(output, {8, 0, 1});
+  }
+  // The remaining map keeps the device and its own snapshot alive.
+  chain->download(output);
+  check(output, {1, 4, 0});
+  chain->dispatch();
+  chain->download(output);
+  check(output, {1, 4, 0});
+}
+
 void checkLeakyRelu(const Kernel &leaky) {
   Map map(leaky, 5);
   std::vector<float> output;
@@ -182,6 +207,7 @@ int main(int argc, char **argv) {
     checkArithmetic(scale, saxpy);
     checkResident(saxpy);
     checkChains(relu, scale, saxpy);
+    checkSharedDevice(relu, saxpy);
     checkLeakyRelu({argv[4], "sisal_leaky_relu", 1, 1});
     std::cout << "Vulkan map tests passed.\n";
     return 0;

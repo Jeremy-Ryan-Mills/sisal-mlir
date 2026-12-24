@@ -30,6 +30,10 @@ def scale_bias_relu(value, scale, bias):
     return relu(saxpy(value, bias, scale))
 
 
+def saxpy_leaky_relu(x, y, alpha, slope):
+    return leaky_relu(saxpy(x, y, alpha), slope)
+
+
 @dataclass(frozen=True)
 class MapWorkload:
     filename: str
@@ -64,6 +68,9 @@ WORKLOADS = {
     "relu_vector": MapWorkload("relu.sis", "relu_vector", relu_sum.inputs, (), relu),
     "leaky_relu": MapWorkload("leaky_relu.sis", "leaky_relu", relu_sum.inputs, (0.125,), leaky_relu),
     "saxpy": MapWorkload("saxpy.sis", "saxpy", squared_distance.inputs, (0.75,), saxpy),
+    "saxpy_leaky_relu": MapWorkload(
+        "saxpy_leaky_relu.sis", "saxpy_leaky_relu", squared_distance.inputs, (0.75, 0.125), saxpy_leaky_relu,
+    ),
 }
 
 

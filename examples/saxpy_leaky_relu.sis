@@ -1,0 +1,13 @@
+function saxpy_leaky_relu(x, y: array [real]; alpha, slope: real;
+                          lo, hi: integer returns array [real])
+    let
+        mixed := for i in lo, hi
+                 returns array of alpha * x[i] + y[i]
+                 end for
+    in
+        for i in lo, hi
+            z := mixed[i]
+        returns array of if z < 0.0 then slope * z else z end if
+        end for
+    end let
+end function

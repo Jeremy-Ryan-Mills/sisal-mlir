@@ -97,6 +97,20 @@ Construct `sisal::vulkan::Map` with a trusted compiler-generated shader, its mat
 
 To reuse inputs on the device, call `upload(inputs, scalars)` once, `dispatch()` as often as needed and `download(output)` when the result is needed on the host. Each call is synchronous. Dispatch reads the uploaded snapshot every time and overwrites the result. A successful upload invalidates any previous result. A rejected argument leaves the previous state intact. Dispatch before upload and download before computation throw `std::logic_error`. Both `run` and `timeDispatchNs` leave their inputs and result available on the device.
 
+For a chain of equal-length maps, pass a nonempty vector of kernels. The preceding result supplies the first array of each subsequent kernel. Supply all remaining arrays and all scalars in kernel order. For example, the following applies SAXPY and then scale, bias and ReLU.
+
+```cpp
+using namespace sisal::vulkan;
+Kernel saxpy{"saxpy.spv", "sisal_saxpy", 2, 1};
+Kernel activation{"scale_bias_relu.spv", "sisal_scale_bias_relu", 1, 2};
+Map chain({saxpy, activation}, 3);
+std::vector<float> output;
+chain.run({{-2, 4, 3}, {1, 2, -4}}, {0.5F, -2, 1}, output);
+// output contains 1, 0, 6.
+```
+
+One submission runs the entire chain. Intermediate vectors alternate between two device buffers. Only the final result is copied back. The timestamp interval includes all kernels and the barriers between them.
+
 Staging buffers require host-visible, coherent memory. The runner prefers host-cached memory for the result because the CPU reads it after every dispatch. If the device offers no compatible cached type, the first compatible coherent type is used.
 
 ## Array results from C and C++

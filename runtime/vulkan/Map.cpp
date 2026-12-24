@@ -1,5 +1,6 @@
 #include "Map.h"
 #include "GPUABI.h"
+#include <array>
 #include <cstring>
 #include <fstream>
 #include <initializer_list>
@@ -35,6 +36,10 @@ uint32_t computeFamily(const std::vector<vk::QueueFamilyProperties> &families) {
   throw std::runtime_error("selected Vulkan device has no compute queue");
 }
 
+vk::DeviceSize parameterBytes(uint32_t scalars) {
+  return (uint64_t{scalars} + 1) * sizeof(uint32_t);
+}
+
 uint32_t groupCount(uint32_t count) {
   return count ? (count - 1) / mapWorkgroupSize + 1 : 0;
 }
@@ -45,7 +50,8 @@ uint32_t groupCount(uint32_t count) {
 struct Map::State {
   enum class Resident { None, Inputs, Result };
 
-  State(const Kernel &kernel, size_t length, uint32_t deviceIndex);
+  State(const std::vector<Kernel> &kernels, size_t length,
+        uint32_t deviceIndex);
   void run(vk::CommandBuffer compute,
            const std::vector<std::vector<float>> &inputs,
            const std::vector<float> &scalars, std::vector<float> &output);
@@ -54,23 +60,40 @@ struct Map::State {
   void copyOutput(std::vector<float> &output);
   void submit(std::initializer_list<vk::CommandBuffer> commands,
               Resident completed);
-  void createBuffers();
+  void createChain(const std::vector<Kernel> &kernels);
 
   struct Buffer {
     vk::UniqueDeviceMemory memory;
     vk::UniqueBuffer handle;
   };
 
+  struct Upload {
+    Buffer staging, storage;
+  };
+
+  struct Step {
+    uint32_t scalars;
+    Upload parameters;
+    vk::UniqueDescriptorSetLayout setLayout;
+    vk::UniqueDescriptorPool pool;
+    vk::DescriptorSet descriptors;
+    vk::UniquePipelineLayout pipelineLayout;
+    vk::UniquePipeline pipeline;
+  };
+
   Buffer allocate(vk::DeviceSize bytes, vk::BufferUsageFlags usage,
                   vk::MemoryPropertyFlags properties,
                   vk::MemoryPropertyFlags preferred = {});
-  void createPipeline(const Kernel &kernel);
+  Upload allocateUpload(vk::DeviceSize bytes);
+  void createPipeline(Step &step, const Kernel &kernel,
+                      const std::vector<vk::Buffer> &buffers);
   vk::CommandBuffer beginCommands();
   vk::CommandBuffer recordUpload();
   vk::CommandBuffer recordDispatch(vk::QueryPool timestamps = {});
   vk::CommandBuffer recordDownload();
 
-  uint32_t inputCount, scalarCount, count;
+  size_t inputCount = 1, scalarCount = 0;
+  uint32_t count;
   Resident resident = Resident::None;
   vk::UniqueInstance instance;
   vk::PhysicalDevice physical;
@@ -78,19 +101,21 @@ struct Map::State {
   uint32_t timestampValidBits;
   vk::UniqueDevice device;
   vk::Queue queue;
-  std::vector<Buffer> staging, storage;
-  vk::UniqueDescriptorSetLayout setLayout;
-  vk::UniqueDescriptorPool pool;
-  vk::DescriptorSet descriptors;
-  vk::UniquePipelineLayout pipelineLayout;
-  vk::UniquePipeline pipeline;
+  std::vector<Upload> vectors;
+  Buffer readback;
+  std::array<Buffer, 2> results;
+  std::vector<Step> steps;
   vk::UniqueQueryPool queries;
   vk::UniqueCommandPool commandPool;
   vk::CommandBuffer upload, compute, download, timedCompute;
 };
 
 Map::Map(const Kernel &kernel, size_t length, uint32_t deviceIndex)
-    : state(std::make_unique<State>(kernel, length, deviceIndex)) {}
+    : Map(std::vector<Kernel>{kernel}, length, deviceIndex) {}
+
+Map::Map(const std::vector<Kernel> &kernels, size_t length,
+         uint32_t deviceIndex)
+    : state(std::make_unique<State>(kernels, length, deviceIndex)) {}
 
 Map::~Map() = default;
 
@@ -110,11 +135,18 @@ DeviceInfo Map::deviceInfo() const {
           properties.limits.timestampPeriod};
 }
 
-Map::State::State(const Kernel &kernel, size_t length, uint32_t deviceIndex)
-    : inputCount(kernel.inputs), scalarCount(kernel.scalars), count(0) {
-  if (!inputCount || kernel.entry.empty())
-    throw std::invalid_argument(
-        "expected a map entry point and at least one input");
+Map::State::State(const std::vector<Kernel> &kernels, size_t length,
+                  uint32_t deviceIndex) {
+  if (kernels.empty())
+    throw std::invalid_argument("expected at least one map kernel");
+  for (const auto &kernel : kernels) {
+    if (!kernel.inputs || kernel.entry.empty())
+      throw std::invalid_argument(
+          "expected a map entry point and at least one input");
+    // Only the first kernel's first input comes from the host.
+    inputCount += kernel.inputs - 1;
+    scalarCount += kernel.scalars;
+  }
   if (length > std::numeric_limits<uint32_t>::max())
     throw std::invalid_argument(
         "map length exceeds the 32-bit kernel interface");
@@ -146,43 +178,75 @@ Map::State::State(const Kernel &kernel, size_t length, uint32_t deviceIndex)
   vk::DeviceQueueCreateInfo queueInfo({}, family, 1, &priority);
   device = physical.createDeviceUnique({{}, queueInfo});
   queue = device->getQueue(family, 0);
-  createBuffers();
-  createPipeline(kernel);
+  createChain(kernels);
   commandPool = device->createCommandPoolUnique({{}, family});
   upload = recordUpload();
   compute = recordDispatch();
   download = recordDownload();
 }
 
-void Map::State::createBuffers() {
+void Map::State::createChain(const std::vector<Kernel> &kernels) {
   const auto &limits = deviceProperties.limits;
-  uint64_t bindings = uint64_t{inputCount} + 2;
-  if (bindings > limits.maxPerStageDescriptorStorageBuffers ||
-      bindings > limits.maxDescriptorSetStorageBuffers ||
-      bindings > limits.maxPerStageResources)
-    throw std::invalid_argument(
-        "map exceeds Vulkan storage buffer binding limits");
   vk::DeviceSize vectorBytes = uint64_t{count} * sizeof(float);
-  vk::DeviceSize paramBytes = (uint64_t{scalarCount} + 1) * sizeof(uint32_t);
-  if (vectorBytes > limits.maxStorageBufferRange ||
-      paramBytes > limits.maxStorageBufferRange)
-    throw std::invalid_argument("map exceeds Vulkan storage buffer size limit");
-  for (uint32_t i = 0; i < bindings; ++i) {
-    auto bytes = i == inputCount + 1 ? paramBytes : vectorBytes;
-    auto src = vk::BufferUsageFlagBits::eTransferSrc;
-    auto dst = vk::BufferUsageFlagBits::eTransferDst;
-    bool output = i == inputCount;
-    auto host = vk::MemoryPropertyFlagBits::eHostVisible |
-                vk::MemoryPropertyFlagBits::eHostCoherent;
-    // Sequential CPU reads from uncached staging memory can dominate readback.
-    vk::MemoryPropertyFlags preferred;
-    if (output)
-      preferred = vk::MemoryPropertyFlagBits::eHostCached;
-    staging.push_back(allocate(bytes, output ? dst : src, host, preferred));
-    storage.push_back(allocate(
-        bytes, vk::BufferUsageFlagBits::eStorageBuffer | (output ? src : dst),
-        vk::MemoryPropertyFlagBits::eDeviceLocal));
+  for (const auto &kernel : kernels) {
+    uint64_t bindings = uint64_t{kernel.inputs} + 2;
+    if (bindings > limits.maxPerStageDescriptorStorageBuffers ||
+        bindings > limits.maxDescriptorSetStorageBuffers ||
+        bindings > limits.maxPerStageResources)
+      throw std::invalid_argument(
+          "map exceeds Vulkan storage buffer binding limits");
+    if (vectorBytes > limits.maxStorageBufferRange ||
+        parameterBytes(kernel.scalars) > limits.maxStorageBufferRange)
+      throw std::invalid_argument(
+          "map exceeds Vulkan storage buffer size limit");
   }
+
+  // Two buffers per upload, one for readback and at most two for results.
+  size_t resultCount = kernels.size() == 1 ? 1 : 2;
+  if (2 * (inputCount + kernels.size()) + 1 + resultCount >
+      limits.maxMemoryAllocationCount)
+    throw std::invalid_argument(
+        "map chain exceeds Vulkan memory allocation limit");
+
+  vectors.reserve(inputCount);
+  for (size_t i = 0; i < inputCount; ++i)
+    vectors.push_back(allocateUpload(vectorBytes));
+  // Sequential CPU reads from uncached staging memory can dominate readback.
+  using Memory = vk::MemoryPropertyFlagBits;
+  using Usage = vk::BufferUsageFlagBits;
+  readback = allocate(vectorBytes, Usage::eTransferDst,
+                      Memory::eHostVisible | Memory::eHostCoherent,
+                      Memory::eHostCached);
+  for (size_t i = 0; i < resultCount; ++i)
+    results[i] =
+        allocate(vectorBytes, Usage::eStorageBuffer | Usage::eTransferSrc,
+                 Memory::eDeviceLocal);
+
+  steps.resize(kernels.size());
+  size_t nextInput = 0;
+  for (size_t i = 0; i < kernels.size(); ++i) {
+    const auto &kernel = kernels[i];
+    auto &step = steps[i];
+    step.scalars = kernel.scalars;
+    step.parameters = allocateUpload(parameterBytes(step.scalars));
+    std::vector<vk::Buffer> bindings;
+    if (i)
+      bindings.push_back(*results[(i - 1) % 2].handle);
+    while (bindings.size() < kernel.inputs)
+      bindings.push_back(*vectors[nextInput++].storage.handle);
+    bindings.push_back(*results[i % 2].handle);
+    bindings.push_back(*step.parameters.storage.handle);
+    createPipeline(step, kernel, bindings);
+  }
+}
+
+Map::State::Upload Map::State::allocateUpload(vk::DeviceSize bytes) {
+  using Memory = vk::MemoryPropertyFlagBits;
+  using Usage = vk::BufferUsageFlagBits;
+  return {allocate(bytes, Usage::eTransferSrc,
+                   Memory::eHostVisible | Memory::eHostCoherent),
+          allocate(bytes, Usage::eStorageBuffer | Usage::eTransferDst,
+                   Memory::eDeviceLocal)};
 }
 
 Map::State::Buffer Map::State::allocate(vk::DeviceSize bytes,
@@ -213,32 +277,36 @@ Map::State::Buffer Map::State::allocate(vk::DeviceSize bytes,
   return buffer;
 }
 
-void Map::State::createPipeline(const Kernel &kernel) {
+void Map::State::createPipeline(Step &step, const Kernel &kernel,
+                                const std::vector<vk::Buffer> &buffers) {
   auto type = vk::DescriptorType::eStorageBuffer;
   auto compute = vk::ShaderStageFlagBits::eCompute;
   std::vector<vk::DescriptorSetLayoutBinding> bindings;
-  for (uint32_t i = 0; i < storage.size(); ++i)
+  for (uint32_t i = 0; i < buffers.size(); ++i)
     bindings.emplace_back(i, type, 1, compute);
-  setLayout = device->createDescriptorSetLayoutUnique({{}, bindings});
-  vk::DescriptorPoolSize size(type, static_cast<uint32_t>(storage.size()));
-  pool = device->createDescriptorPoolUnique({{}, 1, size});
-  descriptors = device->allocateDescriptorSets({*pool, *setLayout}).front();
-  for (uint32_t i = 0; i < storage.size(); ++i) {
-    vk::DescriptorBufferInfo info(*storage[i].handle, 0, VK_WHOLE_SIZE);
-    vk::WriteDescriptorSet write(descriptors, i, 0, 1, type, nullptr, &info);
+  step.setLayout = device->createDescriptorSetLayoutUnique({{}, bindings});
+  vk::DescriptorPoolSize size(type, static_cast<uint32_t>(buffers.size()));
+  step.pool = device->createDescriptorPoolUnique({{}, 1, size});
+  step.descriptors =
+      device->allocateDescriptorSets({*step.pool, *step.setLayout}).front();
+  for (uint32_t i = 0; i < buffers.size(); ++i) {
+    vk::DescriptorBufferInfo info(buffers[i], 0, VK_WHOLE_SIZE);
+    vk::WriteDescriptorSet write(step.descriptors, i, 0, 1, type, nullptr,
+                                 &info);
     device->updateDescriptorSets(write, {});
   }
 
   auto code = readShader(kernel.path);
   auto shader = device->createShaderModuleUnique({{}, code});
-  pipelineLayout = device->createPipelineLayoutUnique({{}, *setLayout});
+  step.pipelineLayout =
+      device->createPipelineLayoutUnique({{}, *step.setLayout});
   vk::PipelineShaderStageCreateInfo stage({}, compute, *shader,
                                           kernel.entry.c_str());
-  auto created =
-      device->createComputePipelineUnique({}, {{}, stage, *pipelineLayout});
+  auto created = device->createComputePipelineUnique(
+      {}, {{}, stage, *step.pipelineLayout});
   if (created.result != vk::Result::eSuccess)
     throw std::runtime_error("Vulkan compute pipeline creation failed");
-  pipeline = std::move(created.value);
+  step.pipeline = std::move(created.value);
 }
 
 vk::CommandBuffer Map::State::beginCommands() {
@@ -253,11 +321,14 @@ vk::CommandBuffer Map::State::beginCommands() {
 vk::CommandBuffer Map::State::recordUpload() {
   auto commands = beginCommands();
   vk::BufferCopy vectorCopy(0, 0, count * sizeof(float));
-  for (uint32_t i = 0; i < inputCount; ++i)
-    commands.copyBuffer(*staging[i].handle, *storage[i].handle, vectorCopy);
-  vk::BufferCopy paramsCopy(0, 0, (scalarCount + 1) * sizeof(uint32_t));
-  commands.copyBuffer(*staging.back().handle, *storage.back().handle,
-                      paramsCopy);
+  for (const auto &vector : vectors)
+    commands.copyBuffer(*vector.staging.handle, *vector.storage.handle,
+                        vectorCopy);
+  for (const auto &step : steps) {
+    const auto &params = step.parameters;
+    commands.copyBuffer(*params.staging.handle, *params.storage.handle,
+                        vk::BufferCopy(0, 0, parameterBytes(step.scalars)));
+  }
   commands.end();
   return commands;
 }
@@ -281,12 +352,23 @@ vk::CommandBuffer Map::State::recordDispatch(vk::QueryPool timestamps) {
       vk::MemoryBarrier(Access::eTransferWrite | Access::eShaderWrite,
                         Access::eShaderRead | Access::eShaderWrite),
       {}, {});
-  commands.bindPipeline(vk::PipelineBindPoint::eCompute, *pipeline);
-  commands.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *pipelineLayout,
-                              0, descriptors, {});
   if (timestamps)
     commands.writeTimestamp(Stage::eTopOfPipe, timestamps, 0);
-  commands.dispatch(groupCount(count), 1, 1);
+  for (size_t i = 0; i < steps.size(); ++i) {
+    // Each step consumes the previous output. From step three onward it also
+    // reuses the buffer the preceding step just finished reading.
+    if (i)
+      commands.pipelineBarrier(
+          Stage::eComputeShader, Stage::eComputeShader, {},
+          vk::MemoryBarrier(Access::eShaderWrite,
+                            Access::eShaderRead | Access::eShaderWrite),
+          {}, {});
+    const auto &step = steps[i];
+    commands.bindPipeline(vk::PipelineBindPoint::eCompute, *step.pipeline);
+    commands.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                                *step.pipelineLayout, 0, step.descriptors, {});
+    commands.dispatch(groupCount(count), 1, 1);
+  }
   if (timestamps)
     commands.writeTimestamp(Stage::eBottomOfPipe, timestamps, 1);
   commands.pipelineBarrier(
@@ -301,7 +383,7 @@ vk::CommandBuffer Map::State::recordDownload() {
   using Stage = vk::PipelineStageFlagBits;
   auto commands = beginCommands();
   vk::BufferCopy vectorCopy(0, 0, count * sizeof(float));
-  commands.copyBuffer(*storage[inputCount].handle, *staging[inputCount].handle,
+  commands.copyBuffer(*results[(steps.size() - 1) % 2].handle, *readback.handle,
                       vectorCopy);
   commands.pipelineBarrier(
       Stage::eTransfer, Stage::eHost, {},
@@ -392,18 +474,23 @@ void Map::State::stageInputs(const std::vector<std::vector<float>> &inputs,
   if (!count)
     return;
   size_t bytes = count * sizeof(float);
-  for (uint32_t i = 0; i < inputCount; ++i) {
-    auto memory = *staging[i].memory;
+  for (size_t i = 0; i < inputCount; ++i) {
+    auto memory = *vectors[i].staging.memory;
     std::memcpy(device->mapMemory(memory, 0, bytes), inputs[i].data(), bytes);
     device->unmapMemory(memory);
   }
-  auto params = *staging.back().memory;
-  auto *words = static_cast<uint32_t *>(
-      device->mapMemory(params, 0, (scalarCount + 1) * sizeof(uint32_t)));
-  words[0] = count;
-  if (scalarCount)
-    std::memcpy(words + 1, scalars.data(), scalarCount * sizeof(float));
-  device->unmapMemory(params);
+  size_t offset = 0;
+  for (const auto &step : steps) {
+    auto params = *step.parameters.staging.memory;
+    auto *words = static_cast<uint32_t *>(
+        device->mapMemory(params, 0, parameterBytes(step.scalars)));
+    words[0] = count;
+    if (step.scalars)
+      std::memcpy(words + 1, scalars.data() + offset,
+                  step.scalars * sizeof(float));
+    offset += step.scalars;
+    device->unmapMemory(params);
+  }
 }
 
 void Map::State::copyOutput(std::vector<float> &output) {
@@ -411,7 +498,7 @@ void Map::State::copyOutput(std::vector<float> &output) {
   if (!count)
     return;
   size_t bytes = count * sizeof(float);
-  auto memory = *staging[inputCount].memory;
+  auto memory = *readback.memory;
   std::memcpy(output.data(), device->mapMemory(memory, 0, bytes), bytes);
   device->unmapMemory(memory);
 }

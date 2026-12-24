@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-for name in relu scale_bias_relu; do
+for name in relu scale_bias_relu leaky_relu; do
     build/compiler/sisalc -O1 --emit-spirv "examples/$name.sis" > "$work/$name.spv"
     spirv-val --target-env vulkan1.1 "$work/$name.spv"
 done
@@ -26,6 +26,15 @@ FileCheck "$0" --input-file="$work/map.asm"
 # CHECK: %[[PRODUCT]] = OpFMul
 # CHECK: %[[SUM]] = OpFAdd %float %[[PRODUCT]]
 # CHECK: OpStore
+
+spirv-dis "$work/leaky_relu.spv" -o "$work/leaky.asm"
+FileCheck "$0" --check-prefix=LEAKY --input-file="$work/leaky.asm"
+# LEAKY: OpDecorate %[[SCALED:[0-9]+]] NoContraction
+# LEAKY: %[[NEGATIVE:[0-9]+]] = OpFOrdLessThan
+# LEAKY: OpBranchConditional %[[NEGATIVE]] %[[THEN:[0-9]+]] %[[ELSE:[0-9]+]]
+# LEAKY: %[[THEN]] = OpLabel
+# LEAKY: %[[SCALED]] = OpFMul
+# LEAKY: %[[ELSE]] = OpLabel
 
 build/compiler/sisalc --emit-spirv - > "$work/math.spv" <<'SISAL'
 function f(a,b: array[real]; lo,hi: integer returns array[real])

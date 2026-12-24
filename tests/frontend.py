@@ -647,6 +647,38 @@ class FrontendTests(unittest.TestCase):
         self.assertIn("single map", result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_gpu_arithmetic_branches(self):
+        for mode in ["-O0", "-O1"]:
+            result = invoke([mode, "--emit-gpu", "examples/leaky_relu.sis"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("arith.cmpf olt", result.stdout)
+            self.assertEqual(result.stdout.count("scf.if "), 2)
+            branch = result.stdout.split("scf.if ")[-1]
+            self.assertIn("arith.mulf", branch.split("} else {")[0])
+            self.assertIn('loc("examples/leaky_relu.sis":5:38)', result.stdout)
+
+        signature = "function f(a:array[real]; s:real; lo,hi:integer returns array[real]) "
+        conditional = ("if x < 0.0 then s * x elseif x > 2.0 then {term} else x end if")
+        fused = (signature + "let b := for i in lo,hi returns array of a[i] + 1.0 end for "
+                 "in for i in lo,hi x := b[i] returns array of " + conditional +
+                 " end for end let end function")
+        direct = (signature + "for i in lo,hi x := a[i] returns array of " + conditional +
+                  " end for end function")
+        result = invoke(["-O1", "--emit-gpu", "-"], fused.format(term="x - 2.0"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("scf.if "), 3)
+        self.assertEqual(result.stdout.count("memref.store "), 1)
+        self.assertIn("arith.subf", result.stdout)
+        for term in ["a[i]", "x / s"]:
+            with self.subTest(guarded=term):
+                result = invoke(["-O1", "--emit-sisal", "-"], fused.format(term=term))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.count('"sisal.array_of"'), 2)
+                result = invoke(["-O1", "--emit-gpu", "-"], direct.format(term=term))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("nontrapping", result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def test_gpu_rejections(self):
         for path, reason in [("dot_product", "return a real array"), ("softmax", "single map")]:
             result = invoke(["-O1", "--emit-gpu", f"examples/{path}.sis"])

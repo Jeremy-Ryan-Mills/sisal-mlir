@@ -63,7 +63,7 @@ build/compiler/sisalc -O1 --parallel --emit-mlir examples/scale_bias_relu.sis | 
 
 `--emit-gpu` produces a device-only MLIR `gpu.module` with one kernel. The file must define one function taking one or more real arrays, optional real scalars and two final integer parameters for the inclusive range. Its result must be a single real array map after optimization. Use `-O1` to fuse eligible maps first.
 
-Reads must use the loop index. A scalar `if` must simplify to a selection between available values, as in [vector ReLU](examples/relu.sis). Arithmetic inside a branch can leave control flow that the GPU subset rejects. Reductions, checked arithmetic and guarded reads are diagnosed at the source.
+Reads must use the loop index. Scalar `if` and `elseif` arms can contain nontrapping arithmetic, as in [Leaky ReLU](examples/leaky_relu.sis). The first matching arm determines the result, following [SISAL 1.2 §7.1](https://kestrel.nmt.edu/~raymond/software/sisal/SisalManual.pdf#page=50). Load the element before the conditional. Reductions, checked arithmetic and guarded reads are diagnosed at the source.
 
 ```sh
 build/compiler/sisalc -O1 --emit-gpu examples/scale_bias_relu.sis | mlir-opt --verify-each
@@ -85,7 +85,7 @@ Shader validation uses `spirv-val` and `spirv-dis` from `spirv-tools`. Compilati
 
 ### Optional Vulkan execution
 
-The [Vulkan map runner](runtime/vulkan/Map.h) is a separate C++17 build. On Ubuntu 24.04 install `libvulkan-dev`, `spirv-tools` and a Vulkan 1.1 driver. After building the compiler, run the following to compile and execute ReLU, scale/bias/ReLU and [SAXPY](examples/saxpy.sis) on Vulkan device 0.
+The [Vulkan map runner](runtime/vulkan/Map.h) is a separate C++17 build. On Ubuntu 24.04 install `libvulkan-dev`, `spirv-tools` and a Vulkan 1.1 driver. After building the compiler, run the following to compile and execute ReLU, Leaky ReLU, scale/bias/ReLU and [SAXPY](examples/saxpy.sis) on Vulkan device 0.
 
 ```sh
 tests/gpu/vulkan.sh

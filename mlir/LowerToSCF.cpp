@@ -163,16 +163,6 @@ void checkInputRanges(IRRewriter &rewriter, Bounds bounds,
   });
 }
 
-bool independentScalar(Operation &op) {
-  // Scalar branches are safe, but a guarded read must stay inside its arm.
-  if (isa<scf::IfOp>(op))
-    return llvm::all_of(op.getRegions(), [](Region &region) {
-      return region.empty() || llvm::all_of(region.front().without_terminator(),
-                                            independentScalar);
-    });
-  return sisal::nonTrappingScalar(op);
-}
-
 // Return true only if the body contains pure scalar work and proven reads.
 template <typename Range>
 bool prepareLoads(IRRewriter &rewriter, Range op, Bounds bounds) {
@@ -184,7 +174,7 @@ bool prepareLoads(IRRewriter &rewriter, Range op, Bounds bounds) {
   for (Operation &inst : body.without_terminator()) {
     auto load = dyn_cast<sisal::LoadOp>(inst);
     if (!load) {
-      canHoist &= independentScalar(inst);
+      canHoist &= sisal::nonTrappingScalar(inst);
       continue;
     }
     if (load.getIndex() != body.getArgument(0) ||

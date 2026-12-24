@@ -1,4 +1,4 @@
-"""Benchmark SISAL map dispatches and synchronous Vulkan round trips."""
+"""Measure Vulkan device, resident host and round-trip timings for SISAL maps."""
 
 import hashlib
 import json
@@ -26,14 +26,18 @@ def read_results(output, samples):
     }
     if len(rows) != samples:
         raise RuntimeError(f"expected {samples} Vulkan samples, got {len(rows)}")
-    host, dispatch = [], []
+    host, dispatch, resident = [], [], []
     for row in rows:
-        round_trip_ns, dispatch_ns = map(float, row.split())
-        if not all(math.isfinite(ns) and ns >= 0 for ns in (round_trip_ns, dispatch_ns)):
+        fields = row.split()
+        if len(fields) != 3:
+            raise RuntimeError("unexpected timing columns, rebuild the Vulkan runner with tests/gpu/vulkan.sh")
+        round_trip_ns, dispatch_ns, resident_ns = map(float, fields)
+        if not all(math.isfinite(ns) and ns >= 0 for ns in (round_trip_ns, dispatch_ns, resident_ns)):
             raise RuntimeError(f"invalid Vulkan timing: {row}")
         host.append(round_trip_ns)
         dispatch.append(dispatch_ns)
-    return info, {"round_trip": timing(host), "dispatch": timing(dispatch)}
+        resident.append(resident_ns)
+    return info, {"round_trip": timing(host), "dispatch": timing(dispatch), "resident": timing(resident)}
 
 
 def measure(args, workload, shader, length):
@@ -43,7 +47,7 @@ def measure(args, workload, shader, length):
     expected = workload.reference(arrays)
     scalars = struct.pack(f"{len(workload.scalars)}f", *workload.scalars)
     iterations = iterations_per_sample(length)
-    # The helper compares both paths byte for byte with expected before timing.
+    # The helper compares every path byte for byte with expected before timing.
     result = subprocess.run(
         [RUNNER, shader, "sisal_" + workload.symbol, str(len(arrays)), str(len(workload.scalars)),
          str(args.device), str(length), str(args.samples), str(iterations)],
@@ -88,8 +92,9 @@ def benchmark(args):
         "timing_scope": {
             "round_trip": "Warmed synchronous host call including staging, transfers, dispatch and wait",
             "dispatch": "Vulkan timestamp interval around dispatch, excluding transfers",
+            "resident": "Warmed synchronous host call including submission, dispatch and wait, excluding transfers",
         },
-        "correctness": "Bitwise agreement of both paths with a separately rounded f32 reference",
+        "correctness": "Bitwise agreement of all paths with a separately rounded f32 reference",
         "measurements": measurements,
     }
 

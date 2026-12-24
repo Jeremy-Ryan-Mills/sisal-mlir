@@ -19,7 +19,7 @@ def report(script, kernel):
 
 class VulkanBenchmarks(unittest.TestCase):
     def test_matches_native(self):
-        for name in ["relu_vector", "scale_bias_relu", "saxpy"]:
+        for name in ["relu_vector", "leaky_relu", "scale_bias_relu", "saxpy"]:
             with self.subTest(kernel=name):
                 native = report("bench/maps.py", name)
                 vulkan = report("bench/vulkan.py", name)
@@ -35,7 +35,7 @@ class VulkanBenchmarks(unittest.TestCase):
                 for cpu, vk in zip(native["measurements"], vulkan["measurements"], strict=True):
                     for field in ["length", "input_sha256", "output_sha256", "scalars", "iterations_per_sample"]:
                         self.assertEqual(vk[field], cpu[field])
-                    for mode in ["round_trip", "dispatch"]:
+                    for mode in ["round_trip", "dispatch", "resident"]:
                         timing = vk["execution"][mode]
                         samples = timing["samples_ns"]
                         self.assertEqual(len(samples), 3)

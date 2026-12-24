@@ -152,6 +152,7 @@ python3 bench/squared_distance.py --kernel helpers > build/helpers.json
 python3 bench/relu_sum.py > build/relu-sum.json
 python3 bench/softmax.py > build/softmax.json
 python3 bench/maps.py --kernel relu_vector > build/relu-vector.json
+python3 bench/maps.py --kernel leaky_relu > build/leaky-relu.json
 python3 bench/maps.py --kernel scale_bias_relu > build/scale-bias-relu.json
 python3 bench/maps.py --kernel saxpy > build/saxpy.json
 ```
@@ -172,18 +173,20 @@ After building the compiler, build the optional runner and use the same map work
 tests/gpu/vulkan.sh
 python3 tests/gpu/benchmarks.py
 python3 bench/vulkan.py --kernel relu_vector > build/vulkan-relu.json
+python3 bench/vulkan.py --kernel leaky_relu > build/vulkan-leaky-relu.json
 python3 bench/vulkan.py --kernel scale_bias_relu > build/vulkan-scale-bias-relu.json
 python3 bench/vulkan.py --kernel saxpy > build/vulkan-saxpy.json
 ```
 
 Use `--device` to select a Vulkan physical device by index (default 0). The report identifies the device name, type, driver and timestamp resolution. Check the type before interpreting results. Mesa llvmpipe reports `Cpu`. The benchmark requires a compute queue with timestamp support.
 
-The runner compiles once with `-O1 --emit-spirv`, validates the shader and checks both execution paths bitwise against the CPU benchmark's f32 reference. For each size, compare `input_sha256`, `scalars` and `output_sha256` across reports. The sizes, three warmups per path, iterations per sample and 11 alternating samples follow the CPU protocol. Each sample is the mean time per call in nanoseconds.
+The runner compiles once with `-O1 --emit-spirv`, validates the shader and checks every execution path bitwise against the CPU benchmark's f32 reference. For each size, compare `input_sha256`, `scalars` and `output_sha256` across reports. The sizes, three warmups per path, iterations per sample and 11 alternating samples follow the CPU protocol. Each sample is the mean time per call in nanoseconds.
 
 - `round_trip` measures a synchronous `Map::run` call with the host's steady clock, including staging copies, transfers, queue submission, dispatch, wait and readback.
 - `dispatch` uses Vulkan timestamps around the compute dispatch in a separate call. Inputs are already on the device at the first timestamp. The second timestamp precedes readback.
+- `resident` measures a synchronous `Map::dispatch` call with the host's steady clock. This includes submission and waiting for completion. Inputs and results stay on the device throughout each timed sample.
 
-Both paths reuse the pipeline, buffers and output vector. Compilation, device setup, validation and Python process overhead are outside the timings. CPU map timings include the native call from Python and result allocation and release. Compare the full round trip when the caller needs results in host memory.
+All paths reuse the pipeline, buffers and output vector. Compilation, device setup, validation and Python process overhead are outside the timings. CPU map timings include the native call from Python and result allocation and release. Compare the full round trip when the caller needs results in host memory.
 
 ## VS Code
 

@@ -157,12 +157,21 @@ void checkChains(const Kernel &relu, const Kernel &scale, const Kernel &saxpy) {
   expectFailure<std::runtime_error>(
       [&] { Map missing({relu, Kernel{"", "bad", 1, 0}}, 3); });
 }
+
+void checkLeakyRelu(const Kernel &leaky) {
+  Map map(leaky, 5);
+  std::vector<float> output;
+  map.run({{-8, -1, 0, 1, 8}}, {0.125F}, output);
+  check(output, {-1, -0.125F, 0, 1, 8});
+  map.run({{8, 1, 0, -1, -8}}, {0.25F}, output);
+  check(output, {8, 1, 0, -0.25F, -2});
+}
 } // namespace
 
 int main(int argc, char **argv) {
-  if (argc != 4) {
-    std::cerr
-        << "usage: sisal-vulkan-test relu.spv scale_bias_relu.spv saxpy.spv\n";
+  if (argc != 5) {
+    std::cerr << "usage: sisal-vulkan-test relu.spv scale_bias_relu.spv "
+                 "saxpy.spv leaky_relu.spv\n";
     return 1;
   }
   try {
@@ -173,6 +182,7 @@ int main(int argc, char **argv) {
     checkArithmetic(scale, saxpy);
     checkResident(saxpy);
     checkChains(relu, scale, saxpy);
+    checkLeakyRelu({argv[4], "sisal_leaky_relu", 1, 1});
     std::cout << "Vulkan map tests passed.\n";
     return 0;
   } catch (const std::exception &error) {

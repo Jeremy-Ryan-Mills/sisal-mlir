@@ -11,6 +11,7 @@ class MapBenchmarks(unittest.TestCase):
         sizes = [1, 127, 128, 129]
         for name, inputs, scalars, first in [
             ("relu_vector", [-63 / 16], [], 0.0),
+            ("leaky_relu", [-63 / 16], [0.125], -63 / 128),
             ("scale_bias_relu", [-63 / 16], [-1.25, 0.375], 5.296875),
             ("saxpy", [-63 / 16, -35 / 8], [0.75], -7.328125),
         ]:

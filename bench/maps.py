@@ -17,6 +17,10 @@ def relu(value):
     return max(0.0, value)
 
 
+def leaky_relu(value, slope):
+    return ctypes.c_float(slope * value).value if value < 0.0 else value
+
+
 def saxpy(x, y, alpha):
     product = ctypes.c_float(alpha * x).value
     return ctypes.c_float(product + y).value
@@ -58,6 +62,7 @@ WORKLOADS = {
         "scale_bias_relu.sis", "scale_bias_relu", relu_sum.inputs, (-1.25, 0.375), scale_bias_relu,
     ),
     "relu_vector": MapWorkload("relu.sis", "relu_vector", relu_sum.inputs, (), relu),
+    "leaky_relu": MapWorkload("leaky_relu.sis", "leaky_relu", relu_sum.inputs, (0.125,), leaky_relu),
     "saxpy": MapWorkload("saxpy.sis", "saxpy", squared_distance.inputs, (0.75,), saxpy),
 }
 

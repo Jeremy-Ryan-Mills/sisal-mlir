@@ -33,6 +33,15 @@ void check(const std::vector<float> &output,
     throw std::runtime_error("Vulkan output disagrees with the f32 reference");
 }
 
+template <typename Call> double hostTimeNs(uint32_t iterations, Call call) {
+  using Clock = std::chrono::steady_clock;
+  auto start = Clock::now();
+  for (uint32_t i = 0; i < iterations; ++i)
+    call();
+  std::chrono::duration<double, std::nano> elapsed = Clock::now() - start;
+  return elapsed.count() / iterations;
+}
+
 void benchmark(const sisal::vulkan::Kernel &kernel, uint32_t deviceIndex,
                uint32_t length, uint32_t samples, uint32_t iterations) {
   if (!length || !samples || !iterations)
@@ -48,6 +57,10 @@ void benchmark(const sisal::vulkan::Kernel &kernel, uint32_t deviceIndex,
     throw std::runtime_error("unexpected trailing benchmark input");
 
   std::vector<float> output;
+  map.upload(inputs, scalars);
+  map.dispatch();
+  map.download(output);
+  check(output, expected);
   map.run(inputs, scalars, output);
   check(output, expected);
   map.timeDispatchNs(inputs, scalars, output);
@@ -55,22 +68,21 @@ void benchmark(const sisal::vulkan::Kernel &kernel, uint32_t deviceIndex,
   for (int i = 0; i < 3; ++i) {
     map.run(inputs, scalars, output);
     map.timeDispatchNs(inputs, scalars, output);
+    map.dispatch();
   }
 
-  // The Python driver reads a device name, properties, then one pair per
-  // sample.
+  // The Python driver reads a device name, properties, then one row per sample.
   auto info = map.deviceInfo();
   std::cout << std::setprecision(17) << info.name << '\n'
             << info.type << ' ' << info.vendorID << ' ' << info.deviceID << ' '
             << info.apiVersion << ' ' << info.driverVersion << ' '
             << info.timestampValidBits << ' ' << info.timestampPeriodNs << '\n';
   auto roundTripNs = [&] {
-    using Clock = std::chrono::steady_clock;
-    auto start = Clock::now();
-    for (uint32_t i = 0; i < iterations; ++i)
-      map.run(inputs, scalars, output);
-    std::chrono::duration<double, std::nano> elapsed = Clock::now() - start;
-    return elapsed.count() / iterations;
+    return hostTimeNs(iterations, [&] { map.run(inputs, scalars, output); });
+  };
+  auto residentNs = [&] {
+    // All three paths leave identical inputs on the device.
+    return hostTimeNs(iterations, [&] { map.dispatch(); });
   };
   auto dispatchNs = [&] {
     double elapsed = 0;
@@ -79,16 +91,19 @@ void benchmark(const sisal::vulkan::Kernel &kernel, uint32_t deviceIndex,
     return elapsed / iterations;
   };
   for (uint32_t sample = 0; sample < samples; ++sample) {
-    double host, dispatch;
+    double host, dispatch, resident;
     if (sample % 2 == 0) {
       host = roundTripNs();
       dispatch = dispatchNs();
+      resident = residentNs();
     } else {
+      resident = residentNs();
       dispatch = dispatchNs();
       host = roundTripNs();
     }
-    std::cout << host << ' ' << dispatch << '\n';
+    std::cout << host << ' ' << dispatch << ' ' << resident << '\n';
   }
+  map.download(output);
   check(output, expected);
 }
 } // namespace

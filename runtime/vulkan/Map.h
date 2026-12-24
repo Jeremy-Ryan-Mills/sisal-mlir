@@ -21,11 +21,15 @@ struct DeviceInfo {
   float timestampPeriodNs;
 };
 
-// Reuse one compute pipeline and its buffers for a fixed map length. Calls
+// Reuse compute pipelines and buffers for a fixed map length. Calls
 // are synchronous. Invalid arguments and Vulkan failures throw exceptions.
 class Map {
 public:
   Map(const Kernel &kernel, size_t length, uint32_t deviceIndex = 0);
+  // In a nonempty chain the result of each kernel supplies the next kernel's
+  // first array. Supply the other arrays and all scalars in kernel order.
+  Map(const std::vector<Kernel> &kernels, size_t length,
+      uint32_t deviceIndex = 0);
   ~Map();
   Map(const Map &) = delete;
   Map &operator=(const Map &) = delete;
@@ -45,7 +49,8 @@ public:
   // has completed since the last upload.
   void download(std::vector<float> &output);
 
-  // Run the same map and return the device timestamp interval around dispatch.
+  // Return the device timestamp interval around all dispatches and barriers
+  // between them, excluding transfers to and from the host.
   // Throws for an empty map or a compute queue without timestamp support.
   double timeDispatchNs(const std::vector<std::vector<float>> &inputs,
                         const std::vector<float> &scalars,

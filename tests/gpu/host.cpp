@@ -114,6 +114,49 @@ void checkResident(const Kernel &saxpy) {
   empty.download(output);
   check(output, {});
 }
+
+void checkChains(const Kernel &relu, const Kernel &scale, const Kernel &saxpy) {
+  std::vector<float> output;
+  std::vector<std::vector<float>> inputs{{-2, 4, 3}, {1, 2, -4}};
+  Map pair({saxpy, scale}, 3);
+  pair.run(inputs, {0.5F, -2, 1}, output);
+  check(output, {1, 0, 6});
+  if (pair.deviceInfo().timestampValidBits) {
+    pair.timeDispatchNs(inputs, {-1, 2, 1}, output);
+    check(output, {7, 0, 0});
+  }
+  expectFailure([&] { pair.upload(inputs, {1}); });
+  expectFailure([&] { pair.upload({inputs[0]}, {1, 2, 3}); });
+
+  // The final SAXPY consumes the intermediate and a third host vector.
+  for (size_t length : {0, 127, 128, 129, 1025}) {
+    Map chain({saxpy, scale, saxpy}, length);
+    std::vector<std::vector<float>> vectors(3, std::vector<float>(length));
+    std::vector<float> expected(length);
+    for (size_t i = 0; i < length; ++i) {
+      vectors[0][i] = static_cast<int>(i % 13) - 6;
+      vectors[1][i] = static_cast<int>(i % 7) - 4;
+      vectors[2][i] = static_cast<int>(i % 5) + 1;
+      float sum = 0.5F * vectors[0][i] + vectors[1][i];
+      expected[i] = 3 * std::max(0.0F, 1 - 2 * sum) + vectors[2][i];
+    }
+    chain.upload(vectors, {0.5F, -2, 1, 3});
+    chain.dispatch();
+    chain.dispatch();
+    chain.download(output);
+    check(output, expected);
+  }
+
+  Map four({relu, scale, relu, scale}, 3);
+  four.run({{-3, 1, 2}}, {2, -1, -1, 4}, output);
+  check(output, {4, 3, 1});
+  expectFailure([&] { Map invalid(std::vector<Kernel>{}, 3); });
+  expectFailure([&] { Map invalid({relu, Kernel{"", "bad", 0, 0}}, 3); });
+  expectFailure(
+      [&] { Map invalid({relu, Kernel{"", "bad", 1, UINT32_MAX}}, 3); });
+  expectFailure<std::runtime_error>(
+      [&] { Map missing({relu, Kernel{"", "bad", 1, 0}}, 3); });
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -123,10 +166,13 @@ int main(int argc, char **argv) {
     return 1;
   }
   try {
-    checkTails({argv[1], "sisal_relu_vector", 1, 0});
-    checkArithmetic({argv[2], "sisal_scale_bias_relu", 1, 2},
-                    {argv[3], "sisal_saxpy", 2, 1});
-    checkResident({argv[3], "sisal_saxpy", 2, 1});
+    Kernel relu{argv[1], "sisal_relu_vector", 1, 0};
+    Kernel scale{argv[2], "sisal_scale_bias_relu", 1, 2};
+    Kernel saxpy{argv[3], "sisal_saxpy", 2, 1};
+    checkTails(relu);
+    checkArithmetic(scale, saxpy);
+    checkResident(saxpy);
+    checkChains(relu, scale, saxpy);
     std::cout << "Vulkan map tests passed.\n";
     return 0;
   } catch (const std::exception &error) {

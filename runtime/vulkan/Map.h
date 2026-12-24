@@ -34,6 +34,17 @@ public:
   // An empty map clears the output without dispatching.
   void run(const std::vector<std::vector<float>> &inputs,
            const std::vector<float> &scalars, std::vector<float> &output);
+  // Upload a snapshot of the same arguments as run, invalidating the result.
+  // An argument error leaves the previously uploaded values unchanged.
+  void upload(const std::vector<std::vector<float>> &inputs,
+              const std::vector<float> &scalars);
+  // Reuse the latest upload or run without any host transfers. Throws
+  // std::logic_error if no inputs have been uploaded.
+  void dispatch();
+  // Copy the last result to the host. Throws std::logic_error if no dispatch
+  // has completed since the last upload.
+  void download(std::vector<float> &output);
+
   // Run the same map and return the device timestamp interval around dispatch.
   // Throws for an empty map or a compute queue without timestamp support.
   double timeDispatchNs(const std::vector<std::vector<float>> &inputs,

@@ -111,6 +111,8 @@ chain.run({{-2, 4, 3}, {1, 2, -4}}, {0.5F, -2, 1}, output);
 
 One submission runs the entire chain. Intermediate vectors alternate between two device buffers. Only the final result is copied back. The timestamp interval includes all kernels and the barriers between them.
 
+To share a logical device and compute queue, create `Device device(0)` and pass it as the first argument to each map, as in `Map first(device, {saxpy}, 3)` and `Map second(device, {activation}, 3)`. Each map keeps the device alive and has independent buffers. Serialize construction, calls and destruction on that device.
+
 Staging buffers require host-visible, coherent memory. The runner prefers host-cached memory for the result because the CPU reads it after every dispatch. If the device offers no compatible cached type, the first compatible coherent type is used.
 
 ## Array results from C and C++
@@ -155,6 +157,7 @@ python3 bench/maps.py --kernel relu_vector > build/relu-vector.json
 python3 bench/maps.py --kernel leaky_relu > build/leaky-relu.json
 python3 bench/maps.py --kernel scale_bias_relu > build/scale-bias-relu.json
 python3 bench/maps.py --kernel saxpy > build/saxpy.json
+python3 bench/maps.py --kernel saxpy_leaky_relu > build/saxpy-leaky-relu.json
 ```
 
 The standard-library runner records compilation, input setup and warmed execution separately. Each mode gets three warmup calls. The runner alternates mode order across 11 samples and reports medians for lengths 1,024, 65,536 and 1,048,576 by default. Use `--sizes` and `--samples` to change these settings. Execution includes Python-to-native call overhead and, for softmax, allocating and releasing each output. The MLIR counts distinguish all allocations from temporaries released inside the kernel.
@@ -176,15 +179,23 @@ python3 bench/vulkan.py --kernel relu_vector > build/vulkan-relu.json
 python3 bench/vulkan.py --kernel leaky_relu > build/vulkan-leaky-relu.json
 python3 bench/vulkan.py --kernel scale_bias_relu > build/vulkan-scale-bias-relu.json
 python3 bench/vulkan.py --kernel saxpy > build/vulkan-saxpy.json
+python3 bench/vulkan.py --kernel saxpy_leaky_relu > build/vulkan-saxpy-leaky-relu.json
 ```
 
 Use `--device` to select a Vulkan physical device by index (default 0). The report identifies the device name, type, driver and timestamp resolution. Check the type before interpreting results. Mesa llvmpipe reports `Cpu`. The benchmark requires a compute queue with timestamp support.
 
-The runner compiles once with `-O1 --emit-spirv`, validates the shader and checks every execution path bitwise against the CPU benchmark's f32 reference. For each size, compare `input_sha256`, `scalars` and `output_sha256` across reports. The sizes, three warmups per path, iterations per sample and 11 alternating samples follow the CPU protocol. Each sample is the mean time per call in nanoseconds.
+The runner compiles each shader once with `-O1 --emit-spirv`, validates it and checks every execution path bitwise against the CPU benchmark's f32 reference. For each size, compare `input_sha256`, `scalars` and `output_sha256` across reports. The sizes, three warmups per path, iterations per sample and 11 alternating samples follow the CPU protocol. Each sample is the mean time per call in nanoseconds.
 
 - `round_trip` measures a synchronous `Map::run` call with the host's steady clock, including staging copies, transfers, queue submission, dispatch, wait and readback.
 - `dispatch` uses Vulkan timestamps around the compute dispatch in a separate call. Inputs are already on the device at the first timestamp. The second timestamp precedes readback.
 - `resident` measures a synchronous `Map::dispatch` call with the host's steady clock. This includes submission and waiting for completion. Inputs and results stay on the device throughout each timed sample.
+
+The [SAXPY then Leaky ReLU](examples/saxpy_leaky_relu.sis) workload computes `z = 0.75 * x + y` and multiplies negative elements of `z` by 0.125. The three timings above use a single fused shader. The same run also measures two separate shaders on the same logical device and queue.
+
+- `chain_round_trip`, `chain_dispatch` and `chain_resident` use the corresponding timing scopes for one submission with two dispatches. The intermediate stays on the device. The device interval includes the barrier between dispatches.
+- `staged_round_trip` measures two synchronous `run` calls, including reading the intermediate into a reusable host vector and uploading it again. Compare this with `chain_round_trip` to measure the cost of the extra submission, wait and transfers together.
+
+The `compilation.stages` entries identify both separate shaders in execution order. All seven paths use the same input vectors, scalars and reference output.
 
 All paths reuse the pipeline, buffers and output vector. Compilation, device setup, validation and Python process overhead are outside the timings. CPU map timings include the native call from Python and result allocation and release. Compare the full round trip when the caller needs results in host memory.
 

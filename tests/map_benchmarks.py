@@ -14,6 +14,7 @@ class MapBenchmarks(unittest.TestCase):
             ("leaky_relu", [-63 / 16], [0.125], -63 / 128),
             ("scale_bias_relu", [-63 / 16], [-1.25, 0.375], 5.296875),
             ("saxpy", [-63 / 16, -35 / 8], [0.75], -7.328125),
+            ("saxpy_leaky_relu", [-63 / 16, -35 / 8], [0.75, 0.125], -0.916015625),
         ]:
             with self.subTest(kernel=name):
                 result = subprocess.run(
@@ -23,6 +24,10 @@ class MapBenchmarks(unittest.TestCase):
                 )
                 report = json.loads(result.stdout)
                 self.assertEqual(report["kernel"], name)
+                if name == "saxpy_leaky_relu":
+                    for mode, loops in [("O0", 2), ("O1", 1)]:
+                        self.assertEqual(report["compilation"][mode]["loops"], loops)
+                        self.assertEqual(report["compilation"][mode]["allocated_arrays"], loops)
                 measurements = report["measurements"]
                 self.assertEqual([m["length"] for m in measurements], sizes)
                 for measurement in measurements:

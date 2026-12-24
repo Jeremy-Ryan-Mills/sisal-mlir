@@ -2,6 +2,7 @@
 #include "GPUABI.h"
 #include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -42,10 +43,17 @@ uint32_t groupCount(uint32_t count) {
 // Keep Vulkan-Hpp dispatch and ownership types inside one translation unit.
 // Its dispatch loader has a different layout in debug and release builds.
 struct Map::State {
+  enum class Resident { None, Inputs, Result };
+
   State(const Kernel &kernel, size_t length, uint32_t deviceIndex);
-  void dispatch(vk::CommandBuffer commands,
-                const std::vector<std::vector<float>> &inputs,
-                const std::vector<float> &scalars, std::vector<float> &output);
+  void run(vk::CommandBuffer compute,
+           const std::vector<std::vector<float>> &inputs,
+           const std::vector<float> &scalars, std::vector<float> &output);
+  void stageInputs(const std::vector<std::vector<float>> &inputs,
+                   const std::vector<float> &scalars);
+  void copyOutput(std::vector<float> &output);
+  void submit(std::initializer_list<vk::CommandBuffer> commands,
+              Resident completed);
   void createBuffers();
 
   struct Buffer {
@@ -57,9 +65,13 @@ struct Map::State {
                   vk::MemoryPropertyFlags properties,
                   vk::MemoryPropertyFlags preferred = {});
   void createPipeline(const Kernel &kernel);
-  vk::CommandBuffer record(vk::QueryPool timestamps = {});
+  vk::CommandBuffer beginCommands();
+  vk::CommandBuffer recordUpload();
+  vk::CommandBuffer recordDispatch(vk::QueryPool timestamps = {});
+  vk::CommandBuffer recordDownload();
 
   uint32_t inputCount, scalarCount, count;
+  Resident resident = Resident::None;
   vk::UniqueInstance instance;
   vk::PhysicalDevice physical;
   vk::PhysicalDeviceProperties deviceProperties;
@@ -74,7 +86,7 @@ struct Map::State {
   vk::UniquePipeline pipeline;
   vk::UniqueQueryPool queries;
   vk::UniqueCommandPool commandPool;
-  vk::CommandBuffer commands, timedCommands;
+  vk::CommandBuffer upload, compute, download, timedCompute;
 };
 
 Map::Map(const Kernel &kernel, size_t length, uint32_t deviceIndex)
@@ -137,7 +149,9 @@ Map::State::State(const Kernel &kernel, size_t length, uint32_t deviceIndex)
   createBuffers();
   createPipeline(kernel);
   commandPool = device->createCommandPoolUnique({{}, family});
-  commands = record();
+  upload = recordUpload();
+  compute = recordDispatch();
+  download = recordDownload();
 }
 
 void Map::State::createBuffers() {
@@ -227,22 +241,33 @@ void Map::State::createPipeline(const Kernel &kernel) {
   pipeline = std::move(created.value);
 }
 
-vk::CommandBuffer Map::State::record(vk::QueryPool timestamps) {
-  using Access = vk::AccessFlagBits;
-  using Stage = vk::PipelineStageFlagBits;
+vk::CommandBuffer Map::State::beginCommands() {
   auto commands = device
                       ->allocateCommandBuffers(
                           {*commandPool, vk::CommandBufferLevel::ePrimary, 1})
                       .front();
   commands.begin(vk::CommandBufferBeginInfo{});
-  if (timestamps)
-    commands.resetQueryPool(timestamps, 0, 2);
+  return commands;
+}
+
+vk::CommandBuffer Map::State::recordUpload() {
+  auto commands = beginCommands();
   vk::BufferCopy vectorCopy(0, 0, count * sizeof(float));
   for (uint32_t i = 0; i < inputCount; ++i)
     commands.copyBuffer(*staging[i].handle, *storage[i].handle, vectorCopy);
   vk::BufferCopy paramsCopy(0, 0, (scalarCount + 1) * sizeof(uint32_t));
   commands.copyBuffer(*staging.back().handle, *storage.back().handle,
                       paramsCopy);
+  commands.end();
+  return commands;
+}
+
+vk::CommandBuffer Map::State::recordDispatch(vk::QueryPool timestamps) {
+  using Access = vk::AccessFlagBits;
+  using Stage = vk::PipelineStageFlagBits;
+  auto commands = beginCommands();
+  if (timestamps)
+    commands.resetQueryPool(timestamps, 0, 2);
   // In the timed buffer, keep both transfers outside the timestamp interval.
   vk::PipelineStageFlags start = Stage::eComputeShader;
   vk::PipelineStageFlags end = Stage::eComputeShader;
@@ -250,9 +275,12 @@ vk::CommandBuffer Map::State::record(vk::QueryPool timestamps) {
     start |= Stage::eTopOfPipe;
     end |= Stage::eBottomOfPipe;
   }
+  // A repeated resident dispatch also overwrites the previous result.
   commands.pipelineBarrier(
-      Stage::eTransfer, start, {},
-      vk::MemoryBarrier(Access::eTransferWrite, Access::eShaderRead), {}, {});
+      Stage::eTransfer | Stage::eComputeShader, start, {},
+      vk::MemoryBarrier(Access::eTransferWrite | Access::eShaderWrite,
+                        Access::eShaderRead | Access::eShaderWrite),
+      {}, {});
   commands.bindPipeline(vk::PipelineBindPoint::eCompute, *pipeline);
   commands.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *pipelineLayout,
                               0, descriptors, {});
@@ -264,6 +292,15 @@ vk::CommandBuffer Map::State::record(vk::QueryPool timestamps) {
   commands.pipelineBarrier(
       end, Stage::eTransfer, {},
       vk::MemoryBarrier(Access::eShaderWrite, Access::eTransferRead), {}, {});
+  commands.end();
+  return commands;
+}
+
+vk::CommandBuffer Map::State::recordDownload() {
+  using Access = vk::AccessFlagBits;
+  using Stage = vk::PipelineStageFlagBits;
+  auto commands = beginCommands();
+  vk::BufferCopy vectorCopy(0, 0, count * sizeof(float));
   commands.copyBuffer(*storage[inputCount].handle, *staging[inputCount].handle,
                       vectorCopy);
   commands.pipelineBarrier(
@@ -275,7 +312,26 @@ vk::CommandBuffer Map::State::record(vk::QueryPool timestamps) {
 
 void Map::run(const std::vector<std::vector<float>> &inputs,
               const std::vector<float> &scalars, std::vector<float> &output) {
-  state->dispatch(state->commands, inputs, scalars, output);
+  state->run(state->compute, inputs, scalars, output);
+}
+
+void Map::upload(const std::vector<std::vector<float>> &inputs,
+                 const std::vector<float> &scalars) {
+  state->stageInputs(inputs, scalars);
+  state->submit({state->upload}, State::Resident::Inputs);
+}
+
+void Map::dispatch() {
+  if (state->resident == State::Resident::None)
+    throw std::logic_error("upload map inputs before dispatch");
+  state->submit({state->compute}, State::Resident::Result);
+}
+
+void Map::download(std::vector<float> &output) {
+  if (state->resident != State::Resident::Result)
+    throw std::logic_error("dispatch the map before downloading its result");
+  state->submit({state->download}, State::Resident::Result);
+  state->copyOutput(output);
 }
 
 double Map::timeDispatchNs(const std::vector<std::vector<float>> &inputs,
@@ -288,12 +344,12 @@ double Map::timeDispatchNs(const std::vector<std::vector<float>> &inputs,
   if (!bits || period <= 0)
     throw std::runtime_error(
         "Vulkan compute queue does not support timestamps");
-  if (!state->timedCommands) {
+  if (!state->timedCompute) {
     state->queries = state->device->createQueryPoolUnique(
         {{}, vk::QueryType::eTimestamp, 2});
-    state->timedCommands = state->record(*state->queries);
+    state->timedCompute = state->recordDispatch(*state->queries);
   }
-  state->dispatch(state->timedCommands, inputs, scalars, output);
+  state->run(state->timedCompute, inputs, scalars, output);
   uint64_t ticks[2];
   auto result = state->device->getQueryPoolResults(
       *state->queries, 0, 2, sizeof(ticks), ticks, sizeof(uint64_t),
@@ -306,20 +362,35 @@ double Map::timeDispatchNs(const std::vector<std::vector<float>> &inputs,
   return ((ticks[1] - ticks[0]) & mask) * period;
 }
 
-void Map::State::dispatch(vk::CommandBuffer commands,
-                          const std::vector<std::vector<float>> &inputs,
-                          const std::vector<float> &scalars,
-                          std::vector<float> &output) {
+void Map::State::submit(std::initializer_list<vk::CommandBuffer> commands,
+                        Resident completed) {
+  resident = Resident::None;
+  if (count) {
+    queue.submit(vk::SubmitInfo({}, {}, commands));
+    queue.waitIdle();
+  }
+  resident = completed;
+}
+
+void Map::State::run(vk::CommandBuffer compute,
+                     const std::vector<std::vector<float>> &inputs,
+                     const std::vector<float> &scalars,
+                     std::vector<float> &output) {
+  stageInputs(inputs, scalars);
+  submit({upload, compute, download}, Resident::Result);
+  copyOutput(output);
+}
+
+void Map::State::stageInputs(const std::vector<std::vector<float>> &inputs,
+                             const std::vector<float> &scalars) {
   if (inputs.size() != inputCount || scalars.size() != scalarCount)
     throw std::invalid_argument("argument count does not match map signature");
   for (const auto &input : inputs)
     if (input.size() != count)
       throw std::invalid_argument(
           "input slice length does not match map length");
-  if (!count) {
-    output.clear();
+  if (!count)
     return;
-  }
   size_t bytes = count * sizeof(float);
   for (uint32_t i = 0; i < inputCount; ++i) {
     auto memory = *staging[i].memory;
@@ -333,10 +404,13 @@ void Map::State::dispatch(vk::CommandBuffer commands,
   if (scalarCount)
     std::memcpy(words + 1, scalars.data(), scalarCount * sizeof(float));
   device->unmapMemory(params);
+}
 
+void Map::State::copyOutput(std::vector<float> &output) {
   output.resize(count);
-  queue.submit(vk::SubmitInfo({}, {}, commands));
-  queue.waitIdle();
+  if (!count)
+    return;
+  size_t bytes = count * sizeof(float);
   auto memory = *staging[inputCount].memory;
   std::memcpy(output.data(), device->mapMemory(memory, 0, bytes), bytes);
   device->unmapMemory(memory);

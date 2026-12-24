@@ -95,6 +95,8 @@ The test prints the device name. CI uses Mesa's software Vulkan driver from `mes
 
 Construct `sisal::vulkan::Map` with a trusted compiler-generated shader, its matching entry point and argument counts, the slice length and an optional device index. `run` checks input lengths and argument counts, uploads inputs and parameters, dispatches the shader and copies the result back before returning. A map reuses its pipeline and device buffers across calls. The caller selects the logical slices and retains their lower bound.
 
+To reuse inputs on the device, call `upload(inputs, scalars)` once, `dispatch()` as often as needed and `download(output)` when the result is needed on the host. Each call is synchronous. Dispatch reads the uploaded snapshot every time and overwrites the result. A successful upload invalidates any previous result. A rejected argument leaves the previous state intact. Dispatch before upload and download before computation throw `std::logic_error`. Both `run` and `timeDispatchNs` leave their inputs and result available on the device.
+
 Staging buffers require host-visible, coherent memory. The runner prefers host-cached memory for the result because the CPU reads it after every dispatch. If the device offers no compatible cached type, the first compatible coherent type is used.
 
 ## Array results from C and C++

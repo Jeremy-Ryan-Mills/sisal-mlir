@@ -19,13 +19,14 @@ void check(const std::vector<float> &output,
                                std::to_string(i));
 }
 
-template <typename Action> void expectInvalid(Action action) {
+template <typename Exception = std::invalid_argument, typename Action>
+void expectFailure(Action action) {
   try {
     action();
-  } catch (const std::invalid_argument &) {
+  } catch (const Exception &) {
     return;
   }
-  throw std::runtime_error("expected invalid Vulkan map arguments to fail");
+  throw std::runtime_error("expected Vulkan map operation to fail");
 }
 
 void checkTails(const Kernel &relu) {
@@ -46,7 +47,7 @@ void checkTails(const Kernel &relu) {
       map.run(inputs, {}, output);
       check(output, expected);
       if (!n) {
-        expectInvalid([&] { map.timeDispatchNs(inputs, {}, output); });
+        expectFailure([&] { map.timeDispatchNs(inputs, {}, output); });
       } else if (map.deviceInfo().timestampValidBits) {
         inputs[0].back() = expected.back() = sign + 6.0F;
         if (map.timeDispatchNs(inputs, {}, output) < 0)
@@ -70,10 +71,48 @@ void checkArithmetic(const Kernel &scale, const Kernel &saxpy) {
   Map add(saxpy, 3);
   add.run({{-2, 4, 3}, {1, 2, -4}}, {0.5F}, output);
   check(output, {0, 4, -2.5F});
-  expectInvalid([&] { add.run({{1, 2, 3}}, {1}, output); });
-  expectInvalid([&] { add.run({{1, 2, 3}, {1, 2}}, {1}, output); });
-  expectInvalid([&] { add.run({{1, 2, 3}, {1, 2, 3}}, {}, output); });
-  expectInvalid([&] { Map tooLarge(saxpy, uint64_t{1} << 32); });
+  expectFailure([&] { add.run({{1, 2, 3}}, {1}, output); });
+  expectFailure([&] { add.run({{1, 2, 3}, {1, 2}}, {1}, output); });
+  expectFailure([&] { add.run({{1, 2, 3}, {1, 2, 3}}, {}, output); });
+  expectFailure([&] { Map tooLarge(saxpy, uint64_t{1} << 32); });
+}
+
+void checkResident(const Kernel &saxpy) {
+  Map map(saxpy, 3);
+  std::vector<float> output{9};
+  expectFailure<std::logic_error>([&] { map.dispatch(); });
+  expectFailure<std::logic_error>([&] { map.download(output); });
+  check(output, {9});
+
+  std::vector<std::vector<float>> inputs{{-2, 4, 3}, {1, 2, -4}};
+  map.upload(inputs, {0.5F});
+  inputs[0][0] = 2;
+  expectFailure<std::logic_error>([&] { map.download(output); });
+  map.dispatch();
+  map.dispatch();
+  map.download(output);
+  check(output, {0, 4, -2.5F});
+  output.clear();
+  expectFailure([&] { map.upload(inputs, {}); });
+  expectFailure([&] { map.upload({{1, 2, 3}, {1}}, {1}); });
+  map.download(output);
+  check(output, {0, 4, -2.5F});
+
+  map.upload(inputs, {-1});
+  expectFailure<std::logic_error>([&] { map.download(output); });
+  map.dispatch();
+  map.download(output);
+  check(output, {-1, -2, -7});
+  map.run(inputs, {2}, output);
+  map.dispatch();
+  map.download(output);
+  check(output, {5, 10, 2});
+
+  Map empty(saxpy, 0);
+  empty.upload({{}, {}}, {2});
+  empty.dispatch();
+  empty.download(output);
+  check(output, {});
 }
 } // namespace
 
@@ -87,6 +126,7 @@ int main(int argc, char **argv) {
     checkTails({argv[1], "sisal_relu_vector", 1, 0});
     checkArithmetic({argv[2], "sisal_scale_bias_relu", 1, 2},
                     {argv[3], "sisal_saxpy", 2, 1});
+    checkResident({argv[3], "sisal_saxpy", 2, 1});
     std::cout << "Vulkan map tests passed.\n";
     return 0;
   } catch (const std::exception &error) {
